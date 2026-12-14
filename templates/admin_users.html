@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Users{% endblock %}
+{% block content %}
+<h1>Users</h1>
+<table>
+  <thead><tr><th>Username</th><th>Role</th><th>Registered</th><th></th></tr></thead>
+  <tbody>
+  {% for row in users %}
+    <tr>
+      <td>{{ row.username }}</td>
+      <td>{{ row.role }}</td>
+      <td>{{ row.created_at }}</td>
+      <td class="actions">
+        {% if row.is_self %}
+          <em>you</em>
+        {% else %}
+          <form method="post" action="/admin/users/{{ row.id }}/role" class="inline">
+            {% if row.is_admin %}
+              <input type="hidden" name="role" value="user">
+              <button type="submit">Make user</button>
+            {% else %}
+              <input type="hidden" name="role" value="admin">
+              <button type="submit">Make admin</button>
+            {% endif %}
+          </form>
+          <details class="inline">
+            <summary>Delete…</summary>
+            <form method="post" action="/admin/users/{{ row.id }}/delete" class="inline">
+              <button type="submit" class="danger">Delete {{ row.username }} for good</button>
+            </form>
+          </details>
+        {% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

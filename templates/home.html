@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Home{% endblock %}
+{% block content %}
+<h1>Fyde Store</h1>
+<p>The scripts Fyde runs to fetch your documents, published and reviewed here.</p>
+{% match nav.user %}
+{% when Some with (user) %}
+<p>Signed in as <strong>{{ user.username }}</strong>.</p>
+{% when None %}
+<p><a href="/register">Create an account</a> or <a href="/login">log in</a> to publish scripts.</p>
+{% endmatch %}
+{% endblock %}

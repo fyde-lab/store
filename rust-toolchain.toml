@@ -1,0 +1,7 @@
+# The Rust release this repo builds with: CI, the Docker image and shell.nix
+# (through rust-overlay's fromRustupToolchainFile) all read it, so they agree.
+# Kept on ../server's version.
+[toolchain]
+channel = "1.98.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
