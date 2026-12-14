@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}{{ name }}{% endblock %}
+{% block content %}
+<h1>{% if let Some(icon_id) = icon_id %}<img class="icon" src="/icons/{{ icon_id }}" alt=""> {% endif %}{{ name }}</h1>
+<p><span class="status {{ status_class }}">{{ status_label }}</span> · {{ script_type }} · by {{ owner }}</p>
+<p>{{ short_description }}</p>
+{% if let Some(live) = live_version %}
+<p>Served to fyde: <a href="/scripts/{{ id }}/versions/{{ live }}">version {{ live }}</a>.</p>
+{% else %}
+<p class="muted">No version approved yet: fyde doesn't offer this script.</p>
+{% endif %}
+
+<h2>Versions</h2>
+<table>
+  <thead><tr><th>Version</th><th>Name</th><th>Uploaded</th><th>Status</th><th>Review note</th></tr></thead>
+  <tbody>
+  {% for version in versions %}
+    <tr>
+      <td>{% if version.viewable %}<a href="/scripts/{{ id }}/versions/{{ version.number }}">v{{ version.number }}</a>{% else %}v{{ version.number }}{% endif %}</td>
+      <td>{{ version.name }}</td>
+      <td>{{ version.uploaded_at }}</td>
+      <td><span class="status {{ version.status }}">{{ version.status }}</span></td>
+      <td class="note">{% if can_manage %}{{ version.note }}{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+{% if can_manage %}
+<section class="panel">
+  <h2>Manage</h2>
+  <p><a href="/scripts/{{ id }}/versions/new">Upload a new version</a>. It replaces any version still waiting for review, and is only served once an admin approves it.</p>
+  <details>
+    <summary>Delete this script…</summary>
+    <form method="post" action="/scripts/{{ id }}/delete">
+      <p>Every version is deleted, and fyde stops offering it.</p>
+      <button type="submit" class="danger">Delete {{ name }} for good</button>
+    </form>
+  </details>
+</section>
+{% endif %}
+{% endblock %}

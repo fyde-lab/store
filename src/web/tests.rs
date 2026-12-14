@@ -109,6 +109,35 @@ impl TestApp {
         answer.session.unwrap()
     }
 
+    /// Uploads `files` (name, file name, content) as a multipart form to
+    /// `path`.
+    pub async fn upload(&self, path: &str, files: &[(&str, &str, &[u8])], session: &str) -> Answer {
+        const BOUNDARY: &str = "fyde-store-test-boundary";
+        let mut body = Vec::new();
+        for (name, file_name, content) in files {
+            body.extend_from_slice(
+                format!(
+                    "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"; \
+                     filename=\"{file_name}\"\r\n\r\n"
+                )
+                .as_bytes(),
+            );
+            body.extend_from_slice(content);
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
+        let request = Request::post(path)
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={BOUNDARY}"),
+            )
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::COOKIE, format!("fyde_store_session={session}"))
+            .body(Body::from(body))
+            .unwrap();
+        self.send(request).await
+    }
+
     pub async fn user_id(&self, username: &str) -> uuid::Uuid {
         sqlx::query_scalar("SELECT id FROM users WHERE username = $1")
             .bind(username)

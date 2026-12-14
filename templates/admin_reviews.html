@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Reviews{% endblock %}
+{% block content %}
+<h1>Waiting for review</h1>
+{% if pending.is_empty() %}
+<p>Nothing to review.</p>
+{% else %}
+<table>
+  <thead><tr><th>Script</th><th>Version</th><th>Author</th><th>Uploaded</th><th></th></tr></thead>
+  <tbody>
+  {% for row in pending %}
+    <tr>
+      <td>{{ row.name }}</td>
+      <td>v{{ row.version }}</td>
+      <td>{{ row.owner }}</td>
+      <td>{{ row.uploaded_at }}</td>
+      <td>{% if row.is_update %}update{% else %}new script{% endif %} · <a href="/scripts/{{ row.script_id }}/versions/{{ row.version }}">Review</a></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

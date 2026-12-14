@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}{{ name }} v{{ version }}{% endblock %}
+{% block content %}
+<p><a href="/scripts/{{ id }}">← {{ name }}</a></p>
+<h1>{% if let Some(icon_id) = icon_id %}<img class="icon" src="/icons/{{ icon_id }}" alt=""> {% endif %}{{ name }} <span class="muted">v{{ version }}</span></h1>
+<p><span class="status {{ status }}">{{ status }}</span>{% if !note.is_empty() %} · <span class="note">{{ note }}</span>{% endif %}</p>
+
+{% if can_review %}
+<section class="panel">
+  <h2>Review</h2>
+  {% if let Some(error) = review_error %}<p class="error">{{ error }}</p>{% endif %}
+  <form method="post" action="/scripts/{{ id }}/versions/{{ version }}/review" class="stacked">
+    <label>Note to the author <small>(required to reject)</small>
+      <textarea name="note" rows="3" maxlength="4096"></textarea>
+    </label>
+    <div>
+      <button type="submit" name="decision" value="approve">Approve</button>
+      <button type="submit" name="decision" value="reject" class="danger">Reject</button>
+    </div>
+  </form>
+</section>
+{% endif %}
+
+<dl class="meta">
+  <dt>Type</dt><dd>{{ script_type }}</dd>
+  <dt>Summary</dt><dd>{{ short_description }}</dd>
+  <dt>Description</dt><dd class="note">{{ description }}</dd>
+  <dt>Uses the browser</dt><dd>{% if uses_browser %}yes{% else %}no{% endif %}</dd>
+  <dt>Allowed domains</dt><dd>{% if allowed_domains.is_empty() %}<span class="muted">any</span>{% else %}{{ allowed_domains.join(", ") }}{% endif %}</dd>
+  <dt>Uploaded</dt><dd>{{ uploaded_at }}</dd>
+</dl>
+
+<h2>Parameters</h2>
+{% if parameters.is_empty() %}<p class="muted">None.</p>{% else %}
+<table>
+  <thead><tr><th>Name</th><th>Label</th><th>Type</th><th>Required</th><th>Secret</th><th>Choices</th></tr></thead>
+  <tbody>
+  {% for parameter in parameters %}
+    <tr>
+      <td><code>{{ parameter.key }}</code></td>
+      <td>{{ parameter.label }}</td>
+      <td>{{ parameter.kind }}</td>
+      <td>{% if parameter.required %}yes{% endif %}</td>
+      <td>{% if parameter.secret %}yes{% endif %}</td>
+      <td>{{ parameter.choices }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<h2>Source</h2>
+<pre class="source"><code>{{ source }}</code></pre>
+{% endblock %}

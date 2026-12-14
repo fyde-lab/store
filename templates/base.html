@@ -10,11 +10,15 @@
   <header>
     <nav>
       <a class="brand" href="/">Fyde Store</a>
-      {% block nav_links %}{% endblock %}
+      <a href="/">Scripts</a>
+      {% if let Some(user) = nav.user %}
+        <a href="/my/scripts">My scripts</a>
+        <a href="/scripts/new">Upload</a>
+        {% if user.is_admin %}<a href="/admin/reviews">Reviews</a> <a href="/admin/users">Users</a>{% endif %}
+      {% endif %}
       <span class="spacer"></span>
       {% match nav.user %}
       {% when Some with (user) %}
-        {% if user.is_admin %}<a href="/admin/users">Users</a>{% endif %}
         <span class="who">{{ user.username }}{% if user.is_admin %} (admin){% endif %}</span>
         <form method="post" action="/logout" class="inline">
           <button type="submit" class="link">Log out</button>

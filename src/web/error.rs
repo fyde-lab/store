@@ -3,6 +3,8 @@ use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
 
 use super::auth::Nav;
+use crate::domains::icons::IconsError;
+use crate::domains::scripts::ScriptsError;
 use crate::domains::sessions::SessionsError;
 use crate::domains::users::UsersError;
 
@@ -85,6 +87,26 @@ impl From<UsersError> for WebError {
             | UsersError::UsernameTaken
             | UsersError::InvalidCredentials) => WebError::Conflict(err.to_string()),
             UsersError::Storage(err) => WebError::Internal(err),
+        }
+    }
+}
+
+impl From<ScriptsError> for WebError {
+    fn from(err: ScriptsError) -> Self {
+        match err {
+            ScriptsError::NotFound => WebError::NotFound,
+            ScriptsError::NotAllowed(message) => WebError::Forbidden(message),
+            err @ ScriptsError::InvalidInput(_) => WebError::Conflict(err.to_string()),
+            ScriptsError::Storage(err) => WebError::Internal(err),
+        }
+    }
+}
+
+impl From<IconsError> for WebError {
+    fn from(err: IconsError) -> Self {
+        match err {
+            err @ IconsError::InvalidInput(_) => WebError::Conflict(err.to_string()),
+            IconsError::Storage(err) => WebError::Internal(err),
         }
     }
 }

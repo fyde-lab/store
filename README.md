@@ -5,7 +5,8 @@ fyde runs are published, reviewed and served from.
 
 - Anyone can register an account. **The first account registered becomes an
   admin**, so register yours right after the first deployment.
-- Users publish scripts and manage the ones they uploaded.
+- Users publish scripts (a fyde-scripts folder's `manifest.json`, `script.lua`
+  and icon) and manage the ones they uploaded.
 - Admins manage every user and script, and review uploads: a script is only
   available to everyone once an admin approved it.
 - A public page lists every script with its review status.

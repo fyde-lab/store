@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<h1>{{ title }}</h1>
+<p>Upload the script's files, laid out like a <a href="https://github.com/fyde-lab/scripts">fyde-scripts</a> scraper folder. Every upload waits for an admin's review before fyde offers it.</p>
+{% if let Some(error) = error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="post" action="{{ action }}" enctype="multipart/form-data" class="stacked">
+  <label>manifest.json
+    <input type="file" name="manifest" accept="application/json,.json" required>
+    <small>Name, descriptions, <code>allowed_domains</code>, <code>parameters</code>, <code>uses_browser</code>.</small>
+  </label>
+  <label>script.lua
+    <input type="file" name="script" accept=".lua,text/plain" required>
+  </label>
+  <label>Icon <small>(optional: PNG, JPEG or WebP, up to 1 MiB{% if is_update %}; keeps the current one if empty{% endif %})</small>
+    <input type="file" name="icon" accept="image/png,image/jpeg,image/webp">
+  </label>
+  <label>Type <small>(if the manifest has none)</small>
+    <select name="type">
+      {% for script_type in script_types %}<option value="{{ script_type }}">{{ script_type }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit">Upload for review</button>
+</form>
+{% endblock %}
