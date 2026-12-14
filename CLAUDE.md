@@ -1,0 +1,66 @@
+# CLAUDE.md
+
+`fyde-store` is the script store: a Rust web service (axum + Postgres, HTML pages rendered on
+the server with askama) where users register, publish scripts and admins review them.
+`../server` (fyde-server) reads approved scripts from it. Its stack, layering and conventions
+mirror `../server`'s: read `../server/CLAUDE.md` for anything not covered here.
+
+## Commands
+
+```sh
+cargo build
+cargo test [name]                            # needs a reachable Postgres (see below)
+cargo fmt
+cargo clippy --all-targets -- -D warnings    # what CI runs (also: cargo fmt --check, cargo deny check)
+cargo run                                    # http://localhost:40060
+```
+
+- Dev shell: `shell.nix` via direnv. Rust version from `rust-toolchain.toml`, kept on
+  `../server`'s.
+- Runtime env: see README.md (`DATABASE_URL`, `FYDE_STORE_ADDR`, `FYDE_STORE_PUBLIC_URL`,
+  `RUST_LOG`, `LOG_FORMAT`).
+- Tests: storage and web tests create a throwaway, migrated database each via
+  `tools::postgres::TestDatabase` (`TEST_DATABASE_URL`, default
+  `postgres://postgres@127.0.0.1:5432/postgres`; use `127.0.0.1`, not `localhost`).
+
+## Architecture
+
+`src/lib.rs`'s `app` wires every service on a `PgPool` into `web::router`; `run` serves it.
+Domains live in `src/domains/<name>/`, laid out like `../server`'s:
+
+- `models.rs` — plain structs (no logic), input structs deriving `validator::Validate`, and the
+  `#[cfg(test)]` `Fake*` builders.
+- `mod.rs` — re-exports, the domain's error enum + `Result`, and its `Service` trait.
+- `service.rs` — `Default*Service`: **all business logic**, depending only on injected
+  `Arc<dyn Trait>`s.
+- `storage_postgres.rs` — `*Storage` trait + Postgres impl: SQL and row mapping only, every
+  query on `self.connection().await?` (joins the caller's `Transactor` unit of work).
+
+`src/web/` is the transport adapter (like `../server`'s `grpc_handler.rs` files): forms to
+domain inputs, results to pages (`templates/`), nothing else. Who may call what is decided once
+by the extractors in `web/auth.rs` (`CurrentUser`, `SignedIn`, `Admin`, the role re-read on
+every request): never check a role in a handler or a service.
+
+`src/tools/` is copied from `../server` where it exists there (`transactor`, `postgres`,
+`clock`, `uuid`, `token`): keep them in step.
+
+## Rules
+
+- **Accounts.** Passwords are Argon2id PHC strings (`tools::password`), hashed on the blocking
+  pool, at most `MAX_CONCURRENT_HASHES` at once, and outside any unit of work. Login verifies
+  against a dummy hash for unknown usernames and answers the same `InvalidCredentials` either
+  way. The first user to register is made an admin (`users::register`, inside one unit of
+  work). An admin can't change its own role nor delete itself, so there's always one.
+- **Sessions.** The cookie (`fyde_store_session`) is `HttpOnly`, `SameSite=Lax`, `Secure`
+  behind https, and lasts `SESSION_TTL`. Only the token's SHA-256 is stored. Logging in
+  replaces the browser's previous session; deleting a user deletes its sessions.
+- **CSRF.** Every non-GET request must come from `FYDE_STORE_PUBLIC_URL`'s origin
+  (`web/security.rs`). Pages send a strict CSP: no inline scripts or styles, no framing.
+- **Never log** request headers (the cookie is the session), passwords, or tokens. Types
+  carrying one implement `Debug` by hand and redact it.
+- Schema only via new files in `migrations/`. `UUID` ids, timestamps as Unix seconds in
+  `BIGINT`, `$1` placeholders, literal SQL strings only (sqlx refuses dynamic ones).
+- Errors: one `thiserror` enum per domain with a `Storage(String)` variant carrying context.
+  `unwrap`/`expect`/`dbg!`/`todo!` are denied outside tests.
+- Tests: `service.rs` tests use only `mockall` mocks and `FakeTransactor`; storages test
+  against a real `TestDatabase`; `web/tests.rs` drives the whole app through the router.
