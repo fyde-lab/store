@@ -6,6 +6,7 @@ use validator::Validate;
 
 use super::storage_postgres::UsersStorage;
 use super::{DeleteUser, Login, Register, Result, Role, SetRole, User, UsersError, UsersService};
+use crate::domains::scripts::ScriptsService;
 use crate::domains::sessions::SessionsService;
 use crate::tools::clock::ClockProvider;
 use crate::tools::password::PasswordHasher;
@@ -16,6 +17,7 @@ use crate::tools::validation;
 pub struct DefaultUsersService {
     storage: Arc<dyn UsersStorage>,
     sessions: Arc<dyn SessionsService>,
+    scripts: Arc<dyn ScriptsService>,
     passwords: Arc<dyn PasswordHasher>,
     transactor: Arc<dyn Transactor>,
     uuids: Arc<dyn UuidProvider>,
@@ -26,6 +28,7 @@ impl DefaultUsersService {
     pub fn new(
         storage: Arc<dyn UsersStorage>,
         sessions: Arc<dyn SessionsService>,
+        scripts: Arc<dyn ScriptsService>,
         passwords: Arc<dyn PasswordHasher>,
         transactor: Arc<dyn Transactor>,
         uuids: Arc<dyn UuidProvider>,
@@ -34,6 +37,7 @@ impl DefaultUsersService {
         Self {
             storage,
             sessions,
+            scripts,
             passwords,
             transactor,
             uuids,
@@ -147,6 +151,11 @@ impl UsersService for DefaultUsersService {
         self.transactor
             .transaction(async {
                 self.sessions.delete_all_for_user(input.user_id).await?;
+                // Its scripts stay available: the deleting admin takes them
+                // over.
+                self.scripts
+                    .transfer_ownership(input.user_id, input.actor_id)
+                    .await?;
                 if !self.storage.delete(input.user_id).await? {
                     return Err(UsersError::NotFound);
                 }
@@ -161,6 +170,7 @@ mod tests {
     use mockall::predicate::eq;
 
     use super::*;
+    use crate::domains::scripts::MockScriptsService;
     use crate::domains::sessions::MockSessionsService;
     use crate::domains::users::FakeUser;
     use crate::domains::users::storage_postgres::MockUsersStorage;
@@ -173,6 +183,7 @@ mod tests {
     struct Mocks {
         storage: MockUsersStorage,
         sessions: MockSessionsService,
+        scripts: MockScriptsService,
         passwords: MockPasswordHasher,
         uuids: MockUuidProvider,
         clock: MockClockProvider,
@@ -183,6 +194,7 @@ mod tests {
             Self {
                 storage: MockUsersStorage::new(),
                 sessions: MockSessionsService::new(),
+                scripts: MockScriptsService::new(),
                 passwords: MockPasswordHasher::new(),
                 uuids: MockUuidProvider::new(),
                 clock: MockClockProvider::new(),
@@ -193,6 +205,7 @@ mod tests {
             DefaultUsersService::new(
                 Arc::new(self.storage),
                 Arc::new(self.sessions),
+                Arc::new(self.scripts),
                 Arc::new(self.passwords),
                 transactor,
                 Arc::new(self.uuids),
@@ -460,8 +473,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn delete_removes_the_sessions_then_the_user_in_one_unit_of_work() {
+    async fn delete_removes_the_sessions_hands_the_scripts_over_then_removes_the_user() {
         let user_id = Uuid::now_v7();
+        let actor_id = Uuid::now_v7();
         let mut mocks = Mocks::new();
         let mut sequence = mockall::Sequence::new();
         mocks
@@ -471,6 +485,13 @@ mod tests {
             .times(1)
             .in_sequence(&mut sequence)
             .returning(|_| Ok(2));
+        mocks
+            .scripts
+            .expect_transfer_ownership()
+            .with(eq(user_id), eq(actor_id))
+            .times(1)
+            .in_sequence(&mut sequence)
+            .returning(|_, _| Ok(1));
         mocks
             .storage
             .expect_delete()
@@ -482,10 +503,7 @@ mod tests {
 
         mocks
             .service(transactor.clone())
-            .delete(DeleteUser {
-                actor_id: Uuid::now_v7(),
-                user_id,
-            })
+            .delete(DeleteUser { actor_id, user_id })
             .await
             .unwrap();
 
@@ -499,6 +517,10 @@ mod tests {
             .sessions
             .expect_delete_all_for_user()
             .returning(|_| Ok(0));
+        mocks
+            .scripts
+            .expect_transfer_ownership()
+            .returning(|_, _| Ok(0));
         mocks.storage.expect_delete().returning(|_| Ok(false));
         let transactor = Arc::new(FakeTransactor::new());
 

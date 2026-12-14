@@ -37,9 +37,12 @@ Domains live in `src/domains/<name>/`, laid out like `../server`'s:
   query on `self.connection().await?` (joins the caller's `Transactor` unit of work).
 
 `src/web/` is the transport adapter (like `../server`'s `grpc_handler.rs` files): forms to
-domain inputs, results to pages (`templates/`), nothing else. Who may call what is decided once
-by the extractors in `web/auth.rs` (`CurrentUser`, `SignedIn`, `Admin`, the role re-read on
-every request): never check a role in a handler or a service.
+domain inputs, results to pages (`templates/`), nothing else. Which pages need an account or
+the admin role is decided once by the extractors in `web/auth.rs` (`CurrentUser`, `SignedIn`,
+`Admin`, the role re-read on every request): never check a role in a handler. Rules about one
+script (owner or admin) are the `scripts` service's, given the session's `Actor`; it also
+tells the pages what the viewer may do (`ScriptDetails::can_manage`,
+`VersionDetails::can_review`), so handlers never re-derive it.
 
 `src/tools/` is copied from `../server` where it exists there (`transactor`, `postgres`,
 `clock`, `uuid`, `token`): keep them in step.
@@ -54,6 +57,17 @@ every request): never check a role in a handler or a service.
 - **Sessions.** The cookie (`fyde_store_session`) is `HttpOnly`, `SameSite=Lax`, `Secure`
   behind https, and lasts `SESSION_TTL`. Only the token's SHA-256 is stored. Logging in
   replaces the browser's previous session; deleting a user deletes its sessions.
+- **Scripts and review.** A script is an id + owner; every upload is a new version
+  (`script_versions`, numbered from 1) that starts `pending`. Only an admin reviews, only the
+  latest version, only while pending; rejecting needs a note. A new upload supersedes a
+  still-pending one. What fyde is served is the latest `approved` version, so a pending or
+  rejected update never hides it. Unapproved versions (their source included) and review notes
+  are only shown to the owner and admins. Content bounds mirror `../server`'s
+  `admin::ScriptContent`: keep them in step. Uploads are a fyde-scripts folder's
+  `manifest.json` + `script.lua` (+ icon), read by `scripts::manifest`. Deleting a user hands
+  its scripts to the deleting admin.
+- **Icons** are PNG/JPEG/WebP only (magic bytes, `icons::image_type`), at most 1 MiB, deduped
+  by SHA-256, never changed, served `immutable` with the type read from their bytes.
 - **CSRF.** Every non-GET request must come from `FYDE_STORE_PUBLIC_URL`'s origin
   (`web/security.rs`). Pages send a strict CSP: no inline scripts or styles, no framing.
 - **Never log** request headers (the cookie is the session), passwords, or tokens. Types

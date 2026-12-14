@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<h1>{{ title }}</h1>
+<p class="muted">{{ intro }}</p>
+{% if scripts.is_empty() %}
+<p>No scripts yet.{% if nav.user.is_some() %} <a href="/scripts/new">Upload one</a>.{% endif %}</p>
+{% else %}
+<table>
+  <thead><tr><th></th><th>Script</th><th>Type</th><th>Author</th><th>Version</th><th>Status</th></tr></thead>
+  <tbody>
+  {% for row in scripts %}
+    <tr>
+      <td>{% if let Some(icon_id) = row.icon_id %}<img class="icon" src="/icons/{{ icon_id }}" alt="">{% endif %}</td>
+      <td><a href="/scripts/{{ row.id }}">{{ row.name }}</a><br><small>{{ row.short_description }}</small></td>
+      <td>{{ row.script_type }}</td>
+      <td>{{ row.owner }}</td>
+      <td>{% if let Some(live) = row.live_version %}v{{ live }}{% else %}<span class="muted">none yet</span>{% endif %}</td>
+      <td><span class="status {{ row.status_class }}">{{ row.status_label }}</span></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

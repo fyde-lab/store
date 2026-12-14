@@ -9,13 +9,15 @@ mod accounts;
 mod admin_users;
 pub mod auth;
 mod error;
-mod home;
+mod reviews;
+mod scripts;
 mod security;
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderValue, header};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
@@ -23,6 +25,8 @@ use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 
+use crate::domains::icons::IconsService;
+use crate::domains::scripts::ScriptsService;
 use crate::domains::sessions::SessionsService;
 use crate::domains::users::UsersService;
 use crate::tools::logging;
@@ -62,8 +66,14 @@ impl WebConfig {
 pub struct AppState {
     pub users: Arc<dyn UsersService>,
     pub sessions: Arc<dyn SessionsService>,
+    pub scripts: Arc<dyn ScriptsService>,
+    pub icons: Arc<dyn IconsService>,
     pub config: Arc<WebConfig>,
 }
+
+/// An upload's script (1 MiB) and icon (1 MiB) at most, plus its manifest
+/// and the form's overhead.
+const MAX_UPLOAD_SIZE: usize = 3 * 1024 * 1024;
 
 /// Every page under this long to produce, or a 408.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -75,7 +85,7 @@ const CONTENT_SECURITY_POLICY: &str =
 
 pub fn router(state: AppState) -> Router {
     Router::new()
-        .route("/", get(home::show))
+        .route("/", get(scripts::list))
         .route("/healthz", get(|| async { "ok" }))
         .route("/static/style.css", get(stylesheet))
         .route(
@@ -84,6 +94,29 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/login", get(accounts::login_form).post(accounts::login))
         .route("/logout", post(accounts::logout))
+        .route("/my/scripts", get(scripts::list_mine))
+        .route("/scripts/new", get(scripts::new_form))
+        .route(
+            "/scripts",
+            post(scripts::upload).layer(DefaultBodyLimit::max(MAX_UPLOAD_SIZE)),
+        )
+        .route("/scripts/{id}", get(scripts::show))
+        .route("/scripts/{id}/delete", post(scripts::delete))
+        .route("/scripts/{id}/versions/new", get(scripts::new_version_form))
+        .route(
+            "/scripts/{id}/versions",
+            post(scripts::upload_version).layer(DefaultBodyLimit::max(MAX_UPLOAD_SIZE)),
+        )
+        .route(
+            "/scripts/{id}/versions/{version}",
+            get(scripts::show_version),
+        )
+        .route(
+            "/scripts/{id}/versions/{version}/review",
+            post(reviews::review),
+        )
+        .route("/icons/{id}", get(scripts::icon))
+        .route("/admin/reviews", get(reviews::list))
         .route("/admin/users", get(admin_users::list))
         .route("/admin/users/{id}/role", post(admin_users::set_role))
         .route("/admin/users/{id}/delete", post(admin_users::delete))
@@ -148,3 +181,6 @@ mod config_tests {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod scripts_tests;

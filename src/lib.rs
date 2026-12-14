@@ -11,6 +11,8 @@ use axum::Router;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 
+use domains::icons::{DefaultIconsService, PostgresIconsStorage};
+use domains::scripts::{DefaultScriptsService, PostgresScriptsStorage};
 use domains::sessions::{DefaultSessionsService, PostgresSessionsStorage};
 use domains::users::{DefaultUsersService, PostgresUsersStorage};
 use tools::clock::DefaultClockProvider;
@@ -38,9 +40,23 @@ pub(crate) fn app(pool: PgPool, config: WebConfig) -> Result<Router, String> {
         uuids.clone(),
         clock.clone(),
     ));
+    let icons = Arc::new(DefaultIconsService::new(
+        Arc::new(PostgresIconsStorage::new(pool.clone())),
+        transactor.clone(),
+        uuids.clone(),
+        clock.clone(),
+    ));
+    let scripts = Arc::new(DefaultScriptsService::new(
+        Arc::new(PostgresScriptsStorage::new(pool.clone())),
+        icons.clone(),
+        transactor.clone(),
+        uuids.clone(),
+        clock.clone(),
+    ));
     let users = Arc::new(DefaultUsersService::new(
         Arc::new(PostgresUsersStorage::new(pool)),
         sessions.clone(),
+        scripts.clone(),
         passwords,
         transactor,
         uuids,
@@ -50,6 +66,8 @@ pub(crate) fn app(pool: PgPool, config: WebConfig) -> Result<Router, String> {
     Ok(web::router(AppState {
         users,
         sessions,
+        scripts,
+        icons,
         config: Arc::new(config),
     }))
 }

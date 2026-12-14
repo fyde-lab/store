@@ -22,6 +22,7 @@ use async_trait::async_trait;
 use mockall::automock;
 use uuid::Uuid;
 
+use crate::domains::scripts::ScriptsError;
 use crate::domains::sessions::SessionsError;
 use crate::tools::password::PasswordError;
 use crate::tools::transactor::TransactorError;
@@ -55,6 +56,12 @@ impl From<SessionsError> for UsersError {
         match err {
             SessionsError::Storage(err) => UsersError::Storage(format!("sessions: {err}")),
         }
+    }
+}
+
+impl From<ScriptsError> for UsersError {
+    fn from(err: ScriptsError) -> Self {
+        UsersError::Storage(format!("scripts: {err}"))
     }
 }
 
@@ -92,7 +99,8 @@ pub trait UsersService: Send + Sync {
     /// admin can't demote itself), and [`UsersError::NotFound`].
     async fn set_role(&self, input: SetRole) -> Result<()>;
 
-    /// Deletes `input.user_id` and its sessions. Fails with
+    /// Deletes `input.user_id` and its sessions, handing its scripts over
+    /// to the deleting admin. Fails with
     /// [`UsersError::NotAllowed`] if it's the actor itself, and
     /// [`UsersError::NotFound`].
     async fn delete(&self, input: DeleteUser) -> Result<()>;
