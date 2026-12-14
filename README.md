@@ -27,5 +27,29 @@ cargo run   # http://localhost:40060
 | `RUST_LOG` | `info` | |
 | `LOG_FORMAT` | `text` | `text` or `json`. |
 
+## The API fyde-server reads
+
+Unauthenticated, approved versions only:
+
+- `GET /api/v1/scripts`: every script with an approved version, at that
+  version, without its source, most recently approved first.
+- `GET /api/v1/scripts/{id}`: one script at its approved version, with its
+  `source`. 404 if it has none.
+- `GET /api/v1/icons/{id}`: an icon's image.
+
+## Moving fyde-server's scripts here
+
+Once, before fyde-server starts reading from the store: register your admin
+account on the store, then
+
+```sh
+DATABASE_URL=<store database> fyde-store import-from-server <fyde-server DATABASE_URL> <admin username>
+```
+
+It copies every script and icon **keeping their ids and version numbers**
+(installations refer to them), public scripts as approved and private ones
+as pending review, all owned by that admin. It only reads the server's
+database, and running it again skips what's already copied.
+
 Tests need a Postgres role allowed to `CREATE DATABASE`, at
 `TEST_DATABASE_URL` (default `postgres://postgres@127.0.0.1:5432/postgres`).

@@ -8,7 +8,7 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use super::{
-    PendingVersion, Result, Review, ReviewStatus, Script, ScriptContent, ScriptVersion,
+    LiveScript, PendingVersion, Result, Review, ReviewStatus, Script, ScriptContent, ScriptVersion,
     ScriptsError, VersionSummary,
 };
 use crate::tools::time::{from_unix_secs, to_unix_secs};
@@ -57,6 +57,13 @@ pub trait ScriptsStorage: Send + Sync {
 
     /// Gives every script of `from` to `to`, returning how many there were.
     async fn transfer_ownership(&self, from: Uuid, to: Uuid) -> Result<u64>;
+
+    /// The latest approved version of every script that has one, most
+    /// recently approved first, their sources left empty.
+    async fn list_live(&self) -> Result<Vec<LiveScript>>;
+
+    /// The latest approved version of `script_id`, if any.
+    async fn fetch_live(&self, script_id: Uuid) -> Result<Option<ScriptVersion>>;
 }
 
 pub struct PostgresScriptsStorage {
@@ -132,6 +139,12 @@ fn row_to_summary(row: &PgRow, prefix: &str) -> Result<Option<VersionSummary>> {
     }))
 }
 
+/// The columns [`row_to_version`] reads, but `source`, read as an empty
+/// string.
+const VERSION_COLUMNS_BUT_SOURCE: &str = "script_id, version, name, description, \
+    short_description, type, '' AS source, allowed_domains, parameters, uses_browser, icon_id, \
+    uploaded_by, uploaded_at, status, review_note, reviewed_by, reviewed_at";
+
 fn row_to_version(row: &PgRow) -> Result<ScriptVersion> {
     let get = storage("failed to read a script version");
     let allowed_domains: String = row.try_get("allowed_domains").map_err(&get)?;
@@ -160,6 +173,16 @@ fn row_to_version(row: &PgRow) -> Result<ScriptVersion> {
             reviewed_at: reviewed_at.map(from_unix_secs),
         },
     })
+}
+
+/// `version` as what fyde is served: approved, so `reviewed_at` is set.
+pub fn live(version: ScriptVersion) -> LiveScript {
+    LiveScript {
+        script_id: version.script_id,
+        version: version.version,
+        last_updated: version.review.reviewed_at.unwrap_or(version.uploaded_at),
+        content: version.content,
+    }
 }
 
 #[async_trait]
@@ -377,6 +400,35 @@ impl ScriptsStorage for PostgresScriptsStorage {
         Ok(result.rows_affected() > 0)
     }
 
+    async fn list_live(&self) -> Result<Vec<LiveScript>> {
+        let mut conn = self.connection().await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT * FROM ( \
+               SELECT DISTINCT ON (script_id) {VERSION_COLUMNS_BUT_SOURCE} FROM script_versions \
+               WHERE status = 'approved' ORDER BY script_id, version DESC \
+             ) live ORDER BY COALESCE(reviewed_at, uploaded_at) DESC, script_id"
+        )))
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(storage("failed to list live scripts"))?;
+        rows.iter()
+            .map(|row| row_to_version(row).map(live))
+            .collect()
+    }
+
+    async fn fetch_live(&self, script_id: Uuid) -> Result<Option<ScriptVersion>> {
+        let mut conn = self.connection().await?;
+        let row = sqlx::query(
+            "SELECT * FROM script_versions WHERE script_id = $1 AND status = 'approved' \
+             ORDER BY version DESC LIMIT 1",
+        )
+        .bind(script_id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(storage("failed to fetch a live script"))?;
+        row.as_ref().map(row_to_version).transpose()
+    }
+
     async fn transfer_ownership(&self, from: Uuid, to: Uuid) -> Result<u64> {
         let mut conn = self.connection().await?;
         let result = sqlx::query("UPDATE scripts SET owner_id = $2 WHERE owner_id = $1")
@@ -557,6 +609,49 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![(2, ReviewStatus::Approved), (1, ReviewStatus::Approved)]
         );
+    }
+
+    #[tokio::test]
+    async fn lists_and_fetches_the_live_version_of_each_script() {
+        let setup = setup().await;
+        let older = setup
+            .script(vec![
+                FakeScriptVersion::new(Uuid::now_v7())
+                    .with_review(approved(1_000))
+                    .build(),
+            ])
+            .await;
+        let newer = Uuid::now_v7();
+        setup
+            .script(vec![
+                FakeScriptVersion::new(newer)
+                    .with_review(approved(2_000))
+                    .build(),
+                FakeScriptVersion::new(newer)
+                    .with_version(2)
+                    .with_review(approved(3_000))
+                    .build(),
+                FakeScriptVersion::new(newer).with_version(3).build(),
+            ])
+            .await;
+        let never = setup
+            .script(vec![FakeScriptVersion::new(Uuid::now_v7()).build()])
+            .await;
+
+        let listed = setup.storage.list_live().await.unwrap();
+
+        assert_eq!(
+            listed
+                .iter()
+                .map(|live| (live.script_id, live.version, live.last_updated))
+                .collect::<Vec<_>>(),
+            vec![(newer, 2, time(3_000)), (older, 1, time(1_000))]
+        );
+        assert!(listed.iter().all(|live| live.content.source.is_empty()));
+        let fetched = setup.storage.fetch_live(newer).await.unwrap().unwrap();
+        assert_eq!(fetched.version, 2);
+        assert!(!fetched.content.source.is_empty());
+        assert_eq!(setup.storage.fetch_live(never).await.unwrap(), None);
     }
 
     #[tokio::test]

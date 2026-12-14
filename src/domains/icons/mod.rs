@@ -5,6 +5,8 @@ mod models;
 mod service;
 mod storage_postgres;
 
+#[cfg(test)]
+pub(crate) use models::fake_png;
 pub use models::{Icon, MAX_ICON_SIZE, image_type};
 pub use service::DefaultIconsService;
 pub use storage_postgres::PostgresIconsStorage;
@@ -42,4 +44,9 @@ pub trait IconsService: Send + Sync {
 
     /// The icon `id`, or `None` if there's none.
     async fn fetch(&self, id: Uuid) -> Result<Option<Icon>>;
+
+    /// Copies `icon` from fyde-server, keeping its id, returning the id
+    /// scripts must use for it: its own, or the one of an icon already
+    /// holding the same bytes. Importing it again changes nothing.
+    async fn import(&self, icon: Icon) -> Result<Uuid>;
 }
