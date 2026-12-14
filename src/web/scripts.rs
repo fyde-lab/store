@@ -328,15 +328,15 @@ pub async fn new_version_form(
 }
 
 /// The files of an upload form.
-struct UploadedFiles {
-    manifest: Vec<u8>,
-    source: String,
-    icon: Option<Vec<u8>>,
-    script_type: String,
+pub(super) struct UploadedFiles {
+    pub manifest: Vec<u8>,
+    pub source: String,
+    pub icon: Option<Vec<u8>>,
+    pub script_type: String,
 }
 
 /// Reads the upload form. Fails with a message for the uploader.
-async fn read_upload(mut multipart: Multipart) -> Result<UploadedFiles, String> {
+pub(super) async fn read_upload(mut multipart: Multipart) -> Result<UploadedFiles, String> {
     let mut manifest = None;
     let mut source = None;
     let mut icon = None;

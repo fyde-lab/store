@@ -9,9 +9,7 @@ mod storage_postgres;
 #[cfg(test)]
 pub(crate) use models::FakeSession;
 pub use models::{NewSession, Session};
-#[cfg(test)]
-pub(crate) use service::token_digest;
-pub use service::{DefaultSessionsService, SESSION_TTL};
+pub use service::{DefaultSessionsService, SESSION_TTL, token_digest};
 pub use storage_postgres::PostgresSessionsStorage;
 
 use async_trait::async_trait;

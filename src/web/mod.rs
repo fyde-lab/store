@@ -8,6 +8,7 @@
 mod accounts;
 mod admin_users;
 mod api;
+mod api_tokens;
 pub mod auth;
 mod error;
 mod reviews;
@@ -26,6 +27,7 @@ use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 
+use crate::domains::api_tokens::ApiTokensService;
 use crate::domains::icons::IconsService;
 use crate::domains::scripts::ScriptsService;
 use crate::domains::sessions::SessionsService;
@@ -67,6 +69,7 @@ impl WebConfig {
 pub struct AppState {
     pub users: Arc<dyn UsersService>,
     pub sessions: Arc<dyn SessionsService>,
+    pub api_tokens: Arc<dyn ApiTokensService>,
     pub scripts: Arc<dyn ScriptsService>,
     pub icons: Arc<dyn IconsService>,
     pub config: Arc<WebConfig>,
@@ -96,6 +99,8 @@ pub fn router(state: AppState) -> Router {
         .route("/login", get(accounts::login_form).post(accounts::login))
         .route("/logout", post(accounts::logout))
         .route("/my/scripts", get(scripts::list_mine))
+        .route("/my/tokens", get(api_tokens::list).post(api_tokens::create))
+        .route("/my/tokens/{id}/revoke", post(api_tokens::revoke))
         .route("/scripts/new", get(scripts::new_form))
         .route(
             "/scripts",
@@ -119,6 +124,10 @@ pub fn router(state: AppState) -> Router {
         .route("/icons/{id}", get(scripts::icon))
         .route("/admin/reviews", get(reviews::list))
         .route("/api/v1/scripts", get(api::list))
+        .route(
+            "/api/v1/publish",
+            post(api::publish).layer(DefaultBodyLimit::max(MAX_UPLOAD_SIZE)),
+        )
         .route("/api/v1/scripts/{id}", get(api::fetch))
         .route("/api/v1/icons/{id}", get(scripts::icon))
         .route("/admin/users", get(admin_users::list))
@@ -191,3 +200,6 @@ mod scripts_tests;
 
 #[cfg(test)]
 mod api_tests;
+
+#[cfg(test)]
+mod publish_tests;

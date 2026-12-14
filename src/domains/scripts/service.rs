@@ -6,9 +6,10 @@ use validator::Validate;
 
 use super::storage_postgres::{Listing, ScriptsStorage};
 use super::{
-    Actor, Decision, DeleteScript, ImportScript, ListingStatus, LiveScript, PendingVersion, Result,
-    Review, ReviewStatus, ReviewVersion, Script, ScriptDetails, ScriptSummary, ScriptVersion,
-    ScriptsError, ScriptsService, Upload, UploadVersion, VersionDetails,
+    Actor, Decision, DeleteScript, ImportScript, ListingStatus, LiveScript, PendingVersion,
+    Publish, Published, Result, Review, ReviewStatus, ReviewVersion, Script, ScriptDetails,
+    ScriptSummary, ScriptVersion, ScriptsError, ScriptsService, Upload, UploadVersion,
+    VersionDetails,
 };
 use crate::domains::icons::IconsService;
 use crate::tools::clock::ClockProvider;
@@ -159,6 +160,81 @@ impl ScriptsService for DefaultScriptsService {
                     })
                     .await?;
                 Ok(version)
+            })
+            .await
+    }
+
+    async fn publish(&self, input: Publish) -> Result<Published> {
+        validate(&input)?;
+        let Publish {
+            actor,
+            mut content,
+            icon,
+        } = input;
+        let now = self.clock.now();
+        self.transactor
+            .transaction(async {
+                let icon_id = self.icon_id(icon).await?;
+                let existing = self
+                    .storage
+                    .find_owned_by_name(actor.id, &content.name)
+                    .await?;
+                let Some(script_id) = existing else {
+                    let script_id = self.uuids.generate();
+                    content.icon_id = icon_id;
+                    self.storage.insert_script(script_id, actor.id, now).await?;
+                    self.storage
+                        .insert_version(&ScriptVersion {
+                            script_id,
+                            version: 1,
+                            content,
+                            uploaded_by: Some(actor.id),
+                            uploaded_at: now,
+                            review: Review::pending(),
+                        })
+                        .await?;
+                    return Ok(Published {
+                        script_id,
+                        version: 1,
+                        status: ReviewStatus::Pending,
+                        changed: true,
+                    });
+                };
+
+                let latest = self
+                    .storage
+                    .fetch_latest_version(script_id)
+                    .await?
+                    .ok_or_else(|| {
+                        ScriptsError::Storage(format!("script {script_id} has no version"))
+                    })?;
+                content.icon_id = icon_id.or(latest.content.icon_id);
+                if content == latest.content {
+                    return Ok(Published {
+                        script_id,
+                        version: latest.version,
+                        status: latest.review.status,
+                        changed: false,
+                    });
+                }
+                self.storage.supersede_pending(script_id).await?;
+                let version = latest.version + 1;
+                self.storage
+                    .insert_version(&ScriptVersion {
+                        script_id,
+                        version,
+                        content,
+                        uploaded_by: Some(actor.id),
+                        uploaded_at: now,
+                        review: Review::pending(),
+                    })
+                    .await?;
+                Ok(Published {
+                    script_id,
+                    version,
+                    status: ReviewStatus::Pending,
+                    changed: true,
+                })
             })
             .await
     }
@@ -523,6 +599,178 @@ mod tests {
             .unwrap_err();
 
         assert!(matches!(err, ScriptsError::InvalidInput(message) if message.contains("name")));
+    }
+
+    #[tokio::test]
+    async fn publishing_a_new_name_creates_a_pending_script() {
+        let id = Uuid::now_v7();
+        let actor = user(Uuid::now_v7());
+        let mut mocks = Mocks::new();
+        mocks.uuids.expect_generate().return_const(id);
+        mocks
+            .storage
+            .expect_find_owned_by_name()
+            .with(eq(actor.id), eq("Example".to_string()))
+            .times(1)
+            .returning(|_, _| Ok(None));
+        mocks
+            .storage
+            .expect_insert_script()
+            .with(eq(id), eq(actor.id), eq(time(5_000)))
+            .times(1)
+            .returning(|_, _, _| Ok(()));
+        mocks
+            .storage
+            .expect_insert_version()
+            .withf(move |version| {
+                version.script_id == id
+                    && version.version == 1
+                    && version.review.status == ReviewStatus::Pending
+            })
+            .times(1)
+            .returning(|_| Ok(()));
+        let transactor = Arc::new(FakeTransactor::new());
+
+        let published = mocks
+            .service(transactor.clone())
+            .publish(Publish {
+                actor,
+                content: FakeContent::new().build(),
+                icon: None,
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(
+            published,
+            Published {
+                script_id: id,
+                version: 1,
+                status: ReviewStatus::Pending,
+                changed: true,
+            }
+        );
+        assert_eq!(transactor.commits(), 1);
+    }
+
+    #[tokio::test]
+    async fn publishing_changed_content_adds_a_version_to_the_owners_script() {
+        let actor = user(Uuid::now_v7());
+        let script_id = Uuid::now_v7();
+        let icon_id = Uuid::now_v7();
+        let mut mocks = Mocks::new();
+        mocks
+            .storage
+            .expect_find_owned_by_name()
+            .returning(move |_, _| Ok(Some(script_id)));
+        mocks.with_latest(
+            &FakeScriptVersion::new(script_id)
+                .with_version(2)
+                .with_content(FakeContent::new().with_icon_id(Some(icon_id)).build())
+                .with_review(approved())
+                .build(),
+        );
+        mocks
+            .storage
+            .expect_supersede_pending()
+            .times(1)
+            .returning(|_| Ok(0));
+        mocks
+            .storage
+            .expect_insert_version()
+            .withf(move |version| {
+                version.version == 3
+                    && version.content.icon_id == Some(icon_id)
+                    && version.content.description == "Changed."
+            })
+            .times(1)
+            .returning(|_| Ok(()));
+        let mut content = FakeContent::new().build();
+        content.description = "Changed.".to_string();
+
+        let published = mocks
+            .service(Arc::new(FakeTransactor::new()))
+            .publish(Publish {
+                actor,
+                content,
+                icon: None,
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(
+            published,
+            Published {
+                script_id,
+                version: 3,
+                status: ReviewStatus::Pending,
+                changed: true,
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn publishing_the_same_content_and_icon_again_adds_nothing() {
+        let actor = user(Uuid::now_v7());
+        let script_id = Uuid::now_v7();
+        let icon_id = Uuid::now_v7();
+        let mut mocks = Mocks::new();
+        mocks
+            .icons
+            .expect_create()
+            .with(eq(b"png".to_vec()))
+            .returning(move |_| Ok(icon_id));
+        mocks
+            .storage
+            .expect_find_owned_by_name()
+            .returning(move |_, _| Ok(Some(script_id)));
+        mocks.with_latest(
+            &FakeScriptVersion::new(script_id)
+                .with_version(4)
+                .with_content(FakeContent::new().with_icon_id(Some(icon_id)).build())
+                .with_review(approved())
+                .build(),
+        );
+        mocks.storage.expect_supersede_pending().never();
+        mocks.storage.expect_insert_version().never();
+
+        let published = mocks
+            .service(Arc::new(FakeTransactor::new()))
+            .publish(Publish {
+                actor,
+                content: FakeContent::new().build(),
+                icon: Some(b"png".to_vec()),
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(
+            published,
+            Published {
+                script_id,
+                version: 4,
+                status: ReviewStatus::Approved,
+                changed: false,
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn publish_refuses_invalid_content_before_touching_anything() {
+        let mut content = FakeContent::new().build();
+        content.source.clear();
+
+        let err = Mocks::new()
+            .service(Arc::new(FakeTransactor::new()))
+            .publish(Publish {
+                actor: admin(),
+                content,
+                icon: None,
+            })
+            .await
+            .unwrap_err();
+
+        assert!(matches!(err, ScriptsError::InvalidInput(_)), "{err:?}");
     }
 
     #[tokio::test]

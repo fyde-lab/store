@@ -22,6 +22,7 @@ use async_trait::async_trait;
 use mockall::automock;
 use uuid::Uuid;
 
+use crate::domains::api_tokens::ApiTokensError;
 use crate::domains::scripts::ScriptsError;
 use crate::domains::sessions::SessionsError;
 use crate::tools::password::PasswordError;
@@ -56,6 +57,12 @@ impl From<SessionsError> for UsersError {
         match err {
             SessionsError::Storage(err) => UsersError::Storage(format!("sessions: {err}")),
         }
+    }
+}
+
+impl From<ApiTokensError> for UsersError {
+    fn from(err: ApiTokensError) -> Self {
+        UsersError::Storage(format!("API tokens: {err}"))
     }
 }
 

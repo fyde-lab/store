@@ -9,10 +9,10 @@ mod service;
 mod storage_postgres;
 
 pub use models::{
-    Actor, Decision, DeleteScript, ImportScript, ListingStatus, LiveScript, PendingVersion, Review,
-    ReviewStatus, ReviewVersion, SCRIPT_TYPES, Script, ScriptContent, ScriptDetails,
-    ScriptParameter, ScriptParameterType, ScriptSummary, ScriptVersion, Upload, UploadVersion,
-    VersionDetails, VersionSummary,
+    Actor, Decision, DeleteScript, ImportScript, ListingStatus, LiveScript, PendingVersion,
+    Publish, Published, Review, ReviewStatus, ReviewVersion, SCRIPT_TYPES, Script, ScriptContent,
+    ScriptDetails, ScriptParameter, ScriptParameterType, ScriptSummary, ScriptVersion, Upload,
+    UploadVersion, VersionDetails, VersionSummary,
 };
 #[cfg(test)]
 pub(crate) use models::{FakeContent, FakeScript, FakeScriptVersion};
@@ -70,6 +70,14 @@ pub trait ScriptsService: Send + Sync {
     /// version of it still pending, and returns its number. Only its owner
     /// or an admin may ([`ScriptsError::NotAllowed`]).
     async fn upload_version(&self, input: UploadVersion) -> Result<u64>;
+
+    /// Publishes `input.content` as `input.actor`: a new version of the
+    /// actor's own script named `input.content.name` (the oldest, if
+    /// several), or a new script, either pending review. Nothing is added
+    /// when that script's latest version already holds the same content and
+    /// icon. Fails with [`ScriptsError::InvalidInput`] like
+    /// [`Self::upload`].
+    async fn publish(&self, input: Publish) -> Result<Published>;
 
     /// Approves or rejects a version. Only admins may, only the script's
     /// latest version, and only while it's pending

@@ -57,6 +57,10 @@ tells the pages what the viewer may do (`ScriptDetails::can_manage`,
 - **Sessions.** The cookie (`fyde_store_session`) is `HttpOnly`, `SameSite=Lax`, `Secure`
   behind https, and lasts `SESSION_TTL`. Only the token's SHA-256 is stored. Logging in
   replaces the browser's previous session; deleting a user deletes its sessions.
+- **API tokens** (`api_tokens`, `/my/tokens`) let a program act as their user on the write
+  API: `fst_`-prefixed, shown once, only their SHA-256 stored, at most `MAX_API_TOKENS` per
+  user, lasting until revoked or the user is deleted. `web/auth.rs`'s `ApiUser` reads them
+  from `Authorization: Bearer` (never the cookie) and re-reads the user every request.
 - **Scripts and review.** A script is an id + owner; every upload is a new version
   (`script_versions`, numbered from 1) that starts `pending`. Only an admin reviews, only the
   latest version, only while pending; rejecting needs a note. A new upload supersedes a
@@ -66,9 +70,13 @@ tells the pages what the viewer may do (`ScriptDetails::can_manage`,
   `admin::ScriptContent`: keep them in step. Uploads are a fyde-scripts folder's
   `manifest.json` + `script.lua` (+ icon), read by `scripts::manifest`. Deleting a user hands
   its scripts to the deleting admin.
-- **The API** (`web/api.rs`, `/api/v1/...`) is what `../server` reads: unauthenticated, approved
-  versions only (`ScriptsService::list_live`/`fetch_live`), JSON shaped like
-  `scripts.v1.Script`. Never change a field's name or meaning: deployed servers parse it.
+- **The API** (`web/api.rs`, `/api/v1/...`). Its reads are what `../server` reads:
+  unauthenticated, approved versions only (`ScriptsService::list_live`/`fetch_live`), JSON
+  shaped like `scripts.v1.Script`. Never change a field's name or meaning: deployed servers
+  parse it. Its one write, `POST /api/v1/publish` (an `ApiUser`, the upload form's multipart
+  fields), is `ScriptsService::publish`: a new version of the token user's own script with
+  that name (or a new script), pending review, and nothing when the latest version already
+  holds the same content. `../scripts`' `publish` calls it.
 - **Import** (`src/import.rs`, `fyde-store import-from-server`): copies `../server`'s `scripts`
   and `icons` tables keeping ids and version numbers (clients' installations refer to them), so
   never renumber an imported version. It only reads the server's database.

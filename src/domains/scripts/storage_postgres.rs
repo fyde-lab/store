@@ -40,6 +40,10 @@ pub trait ScriptsStorage: Send + Sync {
 
     async fn fetch_latest_version(&self, script_id: Uuid) -> Result<Option<ScriptVersion>>;
 
+    /// The oldest script `owner_id` owns whose latest version is named
+    /// `name`, if any.
+    async fn find_owned_by_name(&self, owner_id: Uuid, name: &str) -> Result<Option<Uuid>>;
+
     /// Marks every pending version of `script_id` superseded, returning how
     /// many there were.
     async fn supersede_pending(&self, script_id: Uuid) -> Result<u64>;
@@ -312,6 +316,24 @@ impl ScriptsStorage for PostgresScriptsStorage {
         row.as_ref().map(row_to_version).transpose()
     }
 
+    async fn find_owned_by_name(&self, owner_id: Uuid, name: &str) -> Result<Option<Uuid>> {
+        let mut conn = self.connection().await?;
+        sqlx::query_scalar(
+            "SELECT s.id FROM scripts s \
+             JOIN LATERAL ( \
+               SELECT name FROM script_versions v WHERE v.script_id = s.id \
+               ORDER BY v.version DESC LIMIT 1 \
+             ) l ON TRUE \
+             WHERE s.owner_id = $1 AND l.name = $2 \
+             ORDER BY s.created_at, s.id LIMIT 1",
+        )
+        .bind(owner_id)
+        .bind(name)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(|err| ScriptsError::Storage(format!("failed to find a script by name: {err}")))
+    }
+
     async fn fetch_latest_version(&self, script_id: Uuid) -> Result<Option<ScriptVersion>> {
         let mut conn = self.connection().await?;
         let row = sqlx::query(
@@ -512,6 +534,45 @@ mod tests {
         assert_eq!(setup.storage.fetch_version(id, 2).await.unwrap(), None);
         let script = setup.storage.fetch_script(id).await.unwrap().unwrap();
         assert_eq!(script.owner_username, setup.owner.username);
+    }
+
+    #[tokio::test]
+    async fn finds_an_owned_script_by_its_latest_name() {
+        let setup = setup().await;
+        let renamed = Uuid::now_v7();
+        setup
+            .script(vec![
+                FakeScriptVersion::new(renamed)
+                    .with_content(FakeContent::new().with_name("Ameli").build())
+                    .build(),
+                FakeScriptVersion::new(renamed)
+                    .with_version(2)
+                    .with_content(FakeContent::new().with_name("Ameli old").build())
+                    .build(),
+            ])
+            .await;
+        let ameli = Uuid::now_v7();
+        setup
+            .script(vec![
+                FakeScriptVersion::new(ameli)
+                    .with_content(FakeContent::new().with_name("Ameli").build())
+                    .build(),
+            ])
+            .await;
+
+        let found = setup
+            .storage
+            .find_owned_by_name(setup.owner.id, "Ameli")
+            .await
+            .unwrap();
+        let someone_elses = setup
+            .storage
+            .find_owned_by_name(Uuid::now_v7(), "Ameli")
+            .await
+            .unwrap();
+
+        assert_eq!(found, Some(ameli));
+        assert_eq!(someone_elses, None);
     }
 
     #[tokio::test]

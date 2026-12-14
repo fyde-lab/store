@@ -1,19 +1,25 @@
-//! The JSON API fyde-server reads scripts from. Unauthenticated: it only
-//! ever shows approved versions, which the public pages show too. Shapes
-//! mirror `scripts.v1.Script` / `ScriptMetadata`, so the server only
-//! translates field by field.
+//! The JSON API. Its reads are what fyde-server reads scripts from:
+//! unauthenticated, they only ever show approved versions, which the public
+//! pages show too, in shapes mirroring `scripts.v1.Script` /
+//! `ScriptMetadata`, so the server only translates field by field. Its one
+//! write, [`publish`], is what fyde-scripts' `publish` calls, with an API
+//! token ([`super::auth::ApiUser`]).
 
 use std::collections::BTreeMap;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Multipart, Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use uuid::Uuid;
 
 use super::AppState;
-use crate::domains::scripts::{LiveScript, ScriptParameter};
+use super::auth::ApiUser;
+use super::scripts::read_upload;
+use crate::domains::scripts::{
+    Actor, LiveScript, Publish, ScriptParameter, ScriptsError, manifest,
+};
 use crate::tools::time::to_unix_secs;
 
 #[derive(Debug, Serialize)]
@@ -65,14 +71,20 @@ pub struct ScriptsList {
 
 #[derive(Debug, Serialize)]
 struct ApiError {
-    error: &'static str,
+    error: String,
 }
 
-fn error(status: StatusCode, error: &'static str) -> Response {
-    (status, Json(ApiError { error })).into_response()
+pub(super) fn error(status: StatusCode, error: impl Into<String>) -> Response {
+    (
+        status,
+        Json(ApiError {
+            error: error.into(),
+        }),
+    )
+        .into_response()
 }
 
-fn internal(err: impl std::fmt::Display) -> Response {
+pub(super) fn internal(err: impl std::fmt::Display) -> Response {
     tracing::error!(error = %err, "api request failed");
     error(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
 }
@@ -97,6 +109,68 @@ pub async fn fetch(State(state): State<AppState>, Path(script_id): Path<Uuid>) -
     match state.scripts.fetch_live(script_id).await {
         Ok(Some(live)) => Json(ApiScript::of(live, true)).into_response(),
         Ok(None) => error(StatusCode::NOT_FOUND, "no approved script with this id"),
+        Err(err) => internal(err),
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct PublishResponse {
+    pub id: Uuid,
+    /// The script's latest version: the one just added, or the unchanged
+    /// latest.
+    pub version: u64,
+    /// That version's review status: `pending` until an admin approves it.
+    pub status: &'static str,
+    /// Whether a version was added.
+    pub changed: bool,
+    /// The script's page.
+    pub url: String,
+}
+
+/// Publishes a fyde-scripts folder as the token's user: the same multipart
+/// fields as the upload form (`manifest`, `script`, optional `icon` and
+/// `type`), added as a new version of the user's own script with that name,
+/// or as a new script, pending review either way. Publishing what the
+/// script's latest version already holds adds nothing (`changed: false`).
+pub async fn publish(
+    State(state): State<AppState>,
+    ApiUser(user): ApiUser,
+    multipart: Multipart,
+) -> Response {
+    let files = match read_upload(multipart).await {
+        Ok(files) => files,
+        Err(message) => return error(StatusCode::UNPROCESSABLE_ENTITY, message),
+    };
+    let content = match manifest::parse(&files.manifest, files.source, &files.script_type) {
+        Ok(content) => content,
+        Err(message) => return error(StatusCode::UNPROCESSABLE_ENTITY, message),
+    };
+    let published = state
+        .scripts
+        .publish(Publish {
+            actor: Actor {
+                id: user.id,
+                is_admin: user.is_admin(),
+            },
+            content,
+            icon: files.icon,
+        })
+        .await;
+    match published {
+        Ok(published) => Json(PublishResponse {
+            id: published.script_id,
+            version: published.version,
+            status: published.status.as_str(),
+            changed: published.changed,
+            url: format!(
+                "{}/scripts/{}",
+                state.config.public_origin, published.script_id
+            ),
+        })
+        .into_response(),
+        Err(ScriptsError::InvalidInput(message)) => {
+            error(StatusCode::UNPROCESSABLE_ENTITY, message)
+        }
         Err(err) => internal(err),
     }
 }

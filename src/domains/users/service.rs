@@ -6,6 +6,7 @@ use validator::Validate;
 
 use super::storage_postgres::UsersStorage;
 use super::{DeleteUser, Login, Register, Result, Role, SetRole, User, UsersError, UsersService};
+use crate::domains::api_tokens::ApiTokensService;
 use crate::domains::scripts::ScriptsService;
 use crate::domains::sessions::SessionsService;
 use crate::tools::clock::ClockProvider;
@@ -17,6 +18,7 @@ use crate::tools::validation;
 pub struct DefaultUsersService {
     storage: Arc<dyn UsersStorage>,
     sessions: Arc<dyn SessionsService>,
+    api_tokens: Arc<dyn ApiTokensService>,
     scripts: Arc<dyn ScriptsService>,
     passwords: Arc<dyn PasswordHasher>,
     transactor: Arc<dyn Transactor>,
@@ -25,9 +27,14 @@ pub struct DefaultUsersService {
 }
 
 impl DefaultUsersService {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one argument per injected dependency"
+    )]
     pub fn new(
         storage: Arc<dyn UsersStorage>,
         sessions: Arc<dyn SessionsService>,
+        api_tokens: Arc<dyn ApiTokensService>,
         scripts: Arc<dyn ScriptsService>,
         passwords: Arc<dyn PasswordHasher>,
         transactor: Arc<dyn Transactor>,
@@ -37,6 +44,7 @@ impl DefaultUsersService {
         Self {
             storage,
             sessions,
+            api_tokens,
             scripts,
             passwords,
             transactor,
@@ -159,6 +167,7 @@ impl UsersService for DefaultUsersService {
         self.transactor
             .transaction(async {
                 self.sessions.delete_all_for_user(input.user_id).await?;
+                self.api_tokens.delete_all_for_user(input.user_id).await?;
                 // Its scripts stay available: the deleting admin takes them
                 // over.
                 self.scripts
@@ -178,6 +187,7 @@ mod tests {
     use mockall::predicate::eq;
 
     use super::*;
+    use crate::domains::api_tokens::MockApiTokensService;
     use crate::domains::scripts::MockScriptsService;
     use crate::domains::sessions::MockSessionsService;
     use crate::domains::users::FakeUser;
@@ -191,6 +201,7 @@ mod tests {
     struct Mocks {
         storage: MockUsersStorage,
         sessions: MockSessionsService,
+        api_tokens: MockApiTokensService,
         scripts: MockScriptsService,
         passwords: MockPasswordHasher,
         uuids: MockUuidProvider,
@@ -202,6 +213,7 @@ mod tests {
             Self {
                 storage: MockUsersStorage::new(),
                 sessions: MockSessionsService::new(),
+                api_tokens: MockApiTokensService::new(),
                 scripts: MockScriptsService::new(),
                 passwords: MockPasswordHasher::new(),
                 uuids: MockUuidProvider::new(),
@@ -213,6 +225,7 @@ mod tests {
             DefaultUsersService::new(
                 Arc::new(self.storage),
                 Arc::new(self.sessions),
+                Arc::new(self.api_tokens),
                 Arc::new(self.scripts),
                 Arc::new(self.passwords),
                 transactor,
@@ -514,6 +527,13 @@ mod tests {
             .in_sequence(&mut sequence)
             .returning(|_| Ok(2));
         mocks
+            .api_tokens
+            .expect_delete_all_for_user()
+            .with(eq(user_id))
+            .times(1)
+            .in_sequence(&mut sequence)
+            .returning(|_| Ok(1));
+        mocks
             .scripts
             .expect_transfer_ownership()
             .with(eq(user_id), eq(actor_id))
@@ -543,6 +563,10 @@ mod tests {
         let mut mocks = Mocks::new();
         mocks
             .sessions
+            .expect_delete_all_for_user()
+            .returning(|_| Ok(0));
+        mocks
+            .api_tokens
             .expect_delete_all_for_user()
             .returning(|_| Ok(0));
         mocks

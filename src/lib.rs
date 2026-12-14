@@ -12,6 +12,7 @@ use axum::Router;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 
+use domains::api_tokens::{DefaultApiTokensService, PostgresApiTokensStorage};
 use domains::icons::{DefaultIconsService, PostgresIconsStorage};
 use domains::scripts::{DefaultScriptsService, PostgresScriptsStorage};
 use domains::sessions::{DefaultSessionsService, PostgresSessionsStorage};
@@ -31,6 +32,7 @@ pub use web::WebConfig;
 pub(crate) struct Services {
     pub users: Arc<DefaultUsersService>,
     pub sessions: Arc<DefaultSessionsService>,
+    pub api_tokens: Arc<DefaultApiTokensService>,
     pub scripts: Arc<DefaultScriptsService>,
     pub icons: Arc<DefaultIconsService>,
 }
@@ -49,6 +51,13 @@ pub(crate) fn services(pool: PgPool) -> Result<Services, String> {
         uuids.clone(),
         clock.clone(),
     ));
+    let api_tokens = Arc::new(DefaultApiTokensService::new(
+        Arc::new(PostgresApiTokensStorage::new(pool.clone())),
+        Arc::new(DefaultTokenProvider),
+        uuids.clone(),
+        clock.clone(),
+        transactor.clone(),
+    ));
     let icons = Arc::new(DefaultIconsService::new(
         Arc::new(PostgresIconsStorage::new(pool.clone())),
         transactor.clone(),
@@ -65,6 +74,7 @@ pub(crate) fn services(pool: PgPool) -> Result<Services, String> {
     let users = Arc::new(DefaultUsersService::new(
         Arc::new(PostgresUsersStorage::new(pool)),
         sessions.clone(),
+        api_tokens.clone(),
         scripts.clone(),
         passwords,
         transactor,
@@ -75,6 +85,7 @@ pub(crate) fn services(pool: PgPool) -> Result<Services, String> {
     Ok(Services {
         users,
         sessions,
+        api_tokens,
         scripts,
         icons,
     })
@@ -85,12 +96,14 @@ pub(crate) fn app(pool: PgPool, config: WebConfig) -> Result<Router, String> {
     let Services {
         users,
         sessions,
+        api_tokens,
         scripts,
         icons,
     } = services(pool)?;
     Ok(web::router(AppState {
         users,
         sessions,
+        api_tokens,
         scripts,
         icons,
         config: Arc::new(config),
