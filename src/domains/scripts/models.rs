@@ -40,7 +40,9 @@ pub struct ScriptParameter {
     pub label: String,
     #[serde(default)]
     pub placeholder: String,
-    #[serde(rename = "type")]
+    /// `type` in manifests and the store's JSON; `parameter_type` in
+    /// fyde-server's database, read by the import.
+    #[serde(rename = "type", alias = "parameter_type")]
     pub parameter_type: ScriptParameterType,
     #[serde(default)]
     pub required: bool,
@@ -272,6 +274,32 @@ pub struct ReviewVersion {
     /// Shown to the author. Required to reject.
     #[validate(length(max = MAX_REVIEW_NOTE_LEN))]
     pub note: String,
+}
+
+/// A script's live version: its latest approved one, what fyde is served.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveScript {
+    pub script_id: Uuid,
+    pub version: u64,
+    /// Without its source ([`ScriptContent::source`] empty) when listed.
+    pub content: ScriptContent,
+    /// When this version was approved.
+    pub last_updated: SystemTime,
+}
+
+/// A script copied from fyde-server's database by the import, keeping its
+/// id and version number, which fyde clients refer to it by.
+#[derive(Debug, Clone, PartialEq, Eq, Validate)]
+pub struct ImportScript {
+    pub script_id: Uuid,
+    pub version: u64,
+    /// Was public on the server: imported approved, else pending.
+    pub approved: bool,
+    #[validate(nested)]
+    pub content: ScriptContent,
+    /// The admin running the import, made its owner and reviewer.
+    pub owner_id: Uuid,
+    pub last_updated: SystemTime,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

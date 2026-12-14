@@ -91,6 +91,9 @@ pub trait UsersService: Send + Sync {
     /// The user `id`, or `None` if there's none.
     async fn fetch(&self, id: Uuid) -> Result<Option<User>>;
 
+    /// The user named `username` (any case), or `None` if there's none.
+    async fn find_by_username(&self, username: &str) -> Result<Option<User>>;
+
     /// Every user, oldest first.
     async fn list(&self) -> Result<Vec<User>>;
 

@@ -126,6 +126,14 @@ impl UsersService for DefaultUsersService {
         self.storage.fetch_by_id(id).await
     }
 
+    async fn find_by_username(&self, username: &str) -> Result<Option<User>> {
+        Ok(self
+            .storage
+            .fetch_with_hash_by_username(&normalize_username(username))
+            .await?
+            .map(|(user, _)| user))
+    }
+
     async fn list(&self) -> Result<Vec<User>> {
         self.storage.list().await
     }
@@ -413,6 +421,26 @@ mod tests {
             .unwrap_err();
 
         assert!(matches!(err, UsersError::InvalidCredentials));
+    }
+
+    #[tokio::test]
+    async fn find_by_username_ignores_case_and_drops_the_hash() {
+        let user = FakeUser::new().with_username("jane").build();
+        let mut mocks = Mocks::new();
+        let found = user.clone();
+        mocks
+            .storage
+            .expect_fetch_with_hash_by_username()
+            .with(eq("jane"))
+            .returning(move |_| Ok(Some((found.clone(), "hash".to_string()))));
+
+        let found = mocks
+            .service(Arc::new(FakeTransactor::new()))
+            .find_by_username("Jane")
+            .await
+            .unwrap();
+
+        assert_eq!(found, Some(user));
     }
 
     #[tokio::test]

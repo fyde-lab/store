@@ -76,6 +76,27 @@ impl IconsService for DefaultIconsService {
     async fn fetch(&self, id: Uuid) -> Result<Option<Icon>> {
         self.storage.fetch(id).await
     }
+
+    async fn import(&self, icon: Icon) -> Result<Uuid> {
+        // Recomputed: the server's checksum is the same digest, but nothing
+        // here takes it on trust.
+        let icon = Icon {
+            checksum: checksum(&icon.content),
+            ..icon
+        };
+        self.transactor
+            .transaction(async {
+                if self.storage.fetch(icon.id).await?.is_some() {
+                    return Ok(icon.id);
+                }
+                if let Some(existing) = self.storage.find_by_checksum(&icon.checksum).await? {
+                    return Ok(existing);
+                }
+                self.storage.insert(&icon).await?;
+                Ok(icon.id)
+            })
+            .await
+    }
 }
 
 #[cfg(test)]
@@ -164,6 +185,57 @@ mod tests {
         .unwrap_err();
 
         assert!(matches!(err, IconsError::InvalidInput(_)));
+    }
+
+    #[tokio::test]
+    async fn import_keeps_the_servers_id() {
+        let icon = Icon {
+            id: Uuid::now_v7(),
+            content: fake_png(b"x"),
+            checksum: "whatever the server said".to_string(),
+            created_at: time(1_000),
+        };
+        let mut storage = MockIconsStorage::new();
+        storage.expect_fetch().returning(|_| Ok(None));
+        storage.expect_find_by_checksum().returning(|_| Ok(None));
+        let expected = Icon {
+            checksum: checksum(&icon.content),
+            ..icon.clone()
+        };
+        storage
+            .expect_insert()
+            .with(eq(expected))
+            .times(1)
+            .returning(|_| Ok(()));
+
+        let id = service(storage, MockUuidProvider::new(), MockClockProvider::new())
+            .import(icon.clone())
+            .await
+            .unwrap();
+
+        assert_eq!(id, icon.id);
+    }
+
+    #[tokio::test]
+    async fn import_reuses_an_icon_with_the_same_bytes() {
+        let existing = Uuid::now_v7();
+        let mut storage = MockIconsStorage::new();
+        storage.expect_fetch().returning(|_| Ok(None));
+        storage
+            .expect_find_by_checksum()
+            .returning(move |_| Ok(Some(existing)));
+
+        let id = service(storage, MockUuidProvider::new(), MockClockProvider::new())
+            .import(Icon {
+                id: Uuid::now_v7(),
+                content: fake_png(b"x"),
+                checksum: String::new(),
+                created_at: time(1_000),
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(id, existing);
     }
 
     #[tokio::test]

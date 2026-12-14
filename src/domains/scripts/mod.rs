@@ -9,10 +9,10 @@ mod service;
 mod storage_postgres;
 
 pub use models::{
-    Actor, Decision, DeleteScript, ListingStatus, PendingVersion, Review, ReviewStatus,
-    ReviewVersion, SCRIPT_TYPES, Script, ScriptContent, ScriptDetails, ScriptParameter,
-    ScriptParameterType, ScriptSummary, ScriptVersion, Upload, UploadVersion, VersionDetails,
-    VersionSummary,
+    Actor, Decision, DeleteScript, ImportScript, ListingStatus, LiveScript, PendingVersion, Review,
+    ReviewStatus, ReviewVersion, SCRIPT_TYPES, Script, ScriptContent, ScriptDetails,
+    ScriptParameter, ScriptParameterType, ScriptSummary, ScriptVersion, Upload, UploadVersion,
+    VersionDetails, VersionSummary,
 };
 #[cfg(test)]
 pub(crate) use models::{FakeContent, FakeScript, FakeScriptVersion};
@@ -108,6 +108,21 @@ pub trait ScriptsService: Send + Sync {
 
     /// Every version awaiting review, oldest upload first.
     async fn list_pending(&self) -> Result<Vec<PendingVersion>>;
+
+    /// Every script with an approved version, at that version, most
+    /// recently approved first, without their sources: what fyde-server
+    /// lists.
+    async fn list_live(&self) -> Result<Vec<LiveScript>>;
+
+    /// `script_id` at its latest approved version, with its source, or
+    /// `None` if it has none (or doesn't exist): what fyde-server fetches.
+    async fn fetch_live(&self, script_id: Uuid) -> Result<Option<LiveScript>>;
+
+    /// Copies a script from fyde-server, returning `false` without changing
+    /// anything if a script with its id is already here (so the import can
+    /// run again). Fails with [`ScriptsError::InvalidInput`] for content
+    /// outside the store's bounds.
+    async fn import(&self, input: ImportScript) -> Result<bool>;
 
     /// Gives every script of `from` to `to` (when `from` is deleted),
     /// returning how many there were.
