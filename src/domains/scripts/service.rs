@@ -6,9 +6,9 @@ use validator::Validate;
 
 use super::storage_postgres::{Listing, ScriptsStorage};
 use super::{
-    Actor, Decision, DeleteScript, ListingStatus, PendingVersion, Result, Review, ReviewStatus,
-    ReviewVersion, Script, ScriptDetails, ScriptSummary, ScriptVersion, ScriptsError,
-    ScriptsService, Upload, UploadVersion, VersionDetails,
+    Actor, Decision, DeleteScript, ImportScript, ListingStatus, LiveScript, PendingVersion, Result,
+    Review, ReviewStatus, ReviewVersion, Script, ScriptDetails, ScriptSummary, ScriptVersion,
+    ScriptsError, ScriptsService, Upload, UploadVersion, VersionDetails,
 };
 use crate::domains::icons::IconsService;
 use crate::tools::clock::ClockProvider;
@@ -321,6 +321,58 @@ impl ScriptsService for DefaultScriptsService {
 
     async fn transfer_ownership(&self, from: Uuid, to: Uuid) -> Result<u64> {
         self.storage.transfer_ownership(from, to).await
+    }
+
+    async fn list_live(&self) -> Result<Vec<LiveScript>> {
+        self.storage.list_live().await
+    }
+
+    async fn fetch_live(&self, script_id: Uuid) -> Result<Option<LiveScript>> {
+        Ok(self
+            .storage
+            .fetch_live(script_id)
+            .await?
+            .map(super::storage_postgres::live))
+    }
+
+    async fn import(&self, input: ImportScript) -> Result<bool> {
+        validate(&input)?;
+        if input.version == 0 {
+            return Err(ScriptsError::InvalidInput(
+                "version: must be at least 1".to_string(),
+            ));
+        }
+        let review = if input.approved {
+            Review {
+                status: ReviewStatus::Approved,
+                note: "Imported from fyde-server.".to_string(),
+                reviewed_by: Some(input.owner_id),
+                reviewed_at: Some(input.last_updated),
+            }
+        } else {
+            Review::pending()
+        };
+        self.transactor
+            .transaction(async {
+                if self.storage.fetch_script(input.script_id).await?.is_some() {
+                    return Ok(false);
+                }
+                self.storage
+                    .insert_script(input.script_id, input.owner_id, input.last_updated)
+                    .await?;
+                self.storage
+                    .insert_version(&ScriptVersion {
+                        script_id: input.script_id,
+                        version: input.version,
+                        content: input.content.clone(),
+                        uploaded_by: Some(input.owner_id),
+                        uploaded_at: input.last_updated,
+                        review: review.clone(),
+                    })
+                    .await?;
+                Ok(true)
+            })
+            .await
     }
 }
 
@@ -700,6 +752,96 @@ mod tests {
             assert_eq!(details.versions[0].note.is_empty(), !can_manage);
             assert_eq!(details.summary.status, ListingStatus::Rejected);
         }
+    }
+
+    fn import(approved: bool) -> ImportScript {
+        ImportScript {
+            script_id: Uuid::now_v7(),
+            version: 7,
+            approved,
+            content: FakeContent::new().build(),
+            owner_id: Uuid::now_v7(),
+            last_updated: time(3_000),
+        }
+    }
+
+    #[tokio::test]
+    async fn import_keeps_the_id_and_version_and_approves_public_scripts() {
+        let input = import(true);
+        let mut mocks = Mocks::new();
+        mocks
+            .storage
+            .expect_fetch_script()
+            .with(eq(input.script_id))
+            .returning(|_| Ok(None));
+        mocks
+            .storage
+            .expect_insert_script()
+            .with(eq(input.script_id), eq(input.owner_id), eq(time(3_000)))
+            .times(1)
+            .returning(|_, _, _| Ok(()));
+        let owner_id = input.owner_id;
+        mocks
+            .storage
+            .expect_insert_version()
+            .withf(move |version| {
+                version.version == 7
+                    && version.review.status == ReviewStatus::Approved
+                    && version.review.reviewed_by == Some(owner_id)
+                    && version.review.reviewed_at == Some(time(3_000))
+            })
+            .times(1)
+            .returning(|_| Ok(()));
+
+        let imported = mocks
+            .service(Arc::new(FakeTransactor::new()))
+            .import(input)
+            .await
+            .unwrap();
+
+        assert!(imported);
+    }
+
+    #[tokio::test]
+    async fn import_leaves_private_scripts_pending() {
+        let mut mocks = Mocks::new();
+        mocks.storage.expect_fetch_script().returning(|_| Ok(None));
+        mocks
+            .storage
+            .expect_insert_script()
+            .returning(|_, _, _| Ok(()));
+        mocks
+            .storage
+            .expect_insert_version()
+            .withf(|version| version.review == Review::pending())
+            .times(1)
+            .returning(|_| Ok(()));
+
+        assert!(
+            mocks
+                .service(Arc::new(FakeTransactor::new()))
+                .import(import(false))
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn import_skips_a_script_already_here() {
+        let input = import(true);
+        let mut mocks = Mocks::new();
+        mocks
+            .storage
+            .expect_fetch_script()
+            .returning(|_| Ok(Some(FakeScript::new().build())));
+
+        let imported = mocks
+            .service(Arc::new(FakeTransactor::new()))
+            .import(input)
+            .await
+            .unwrap();
+
+        assert!(!imported);
     }
 
     fn version_summary(version: u64, status: ReviewStatus) -> VersionSummary {

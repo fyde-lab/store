@@ -7,6 +7,7 @@
 
 mod accounts;
 mod admin_users;
+mod api;
 pub mod auth;
 mod error;
 mod reviews;
@@ -117,6 +118,9 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/icons/{id}", get(scripts::icon))
         .route("/admin/reviews", get(reviews::list))
+        .route("/api/v1/scripts", get(api::list))
+        .route("/api/v1/scripts/{id}", get(api::fetch))
+        .route("/api/v1/icons/{id}", get(scripts::icon))
         .route("/admin/users", get(admin_users::list))
         .route("/admin/users/{id}/role", post(admin_users::set_role))
         .route("/admin/users/{id}/delete", post(admin_users::delete))
@@ -184,3 +188,6 @@ pub(crate) mod tests;
 
 #[cfg(test)]
 mod scripts_tests;
+
+#[cfg(test)]
+mod api_tests;

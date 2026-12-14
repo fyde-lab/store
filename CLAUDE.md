@@ -66,6 +66,12 @@ tells the pages what the viewer may do (`ScriptDetails::can_manage`,
   `admin::ScriptContent`: keep them in step. Uploads are a fyde-scripts folder's
   `manifest.json` + `script.lua` (+ icon), read by `scripts::manifest`. Deleting a user hands
   its scripts to the deleting admin.
+- **The API** (`web/api.rs`, `/api/v1/...`) is what `../server` reads: unauthenticated, approved
+  versions only (`ScriptsService::list_live`/`fetch_live`), JSON shaped like
+  `scripts.v1.Script`. Never change a field's name or meaning: deployed servers parse it.
+- **Import** (`src/import.rs`, `fyde-store import-from-server`): copies `../server`'s `scripts`
+  and `icons` tables keeping ids and version numbers (clients' installations refer to them), so
+  never renumber an imported version. It only reads the server's database.
 - **Icons** are PNG/JPEG/WebP only (magic bytes, `icons::image_type`), at most 1 MiB, deduped
   by SHA-256, never changed, served `immutable` with the type read from their bytes.
 - **CSRF.** Every non-GET request must come from `FYDE_STORE_PUBLIC_URL`'s origin
