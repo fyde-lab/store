@@ -164,7 +164,7 @@ mod tests {
     async fn server_database() -> TestDatabase {
         let db = TestDatabase::create().await.unwrap();
         sqlx::raw_sql(
-            "DROP TABLE script_versions, scripts, icons, sessions, users;
+            "DROP TABLE api_tokens, script_versions, scripts, icons, sessions, users;
              CREATE TABLE icons (id UUID PRIMARY KEY, content BYTEA NOT NULL, \
                checksum TEXT NOT NULL UNIQUE, created_at BIGINT NOT NULL);
              CREATE TABLE scripts (id UUID PRIMARY KEY, user_id UUID NOT NULL, \

@@ -37,6 +37,28 @@ Unauthenticated, approved versions only:
   `source`. 404 if it has none.
 - `GET /api/v1/icons/{id}`: an icon's image.
 
+## Publishing from a program
+
+A signed-in user creates an API token on the **API tokens** page
+(`/my/tokens`). It's shown once, starts with `fst_`, and acts as that user
+until it's revoked.
+
+- `POST /api/v1/publish` with `Authorization: Bearer <token>` and the same
+  multipart fields as the upload form: `manifest` (a fyde-scripts
+  `manifest.json`), `script` (`script.lua`), and optionally `icon` and `type`.
+  It adds a new version to the token user's own script with that name, or
+  creates the script. Either way the new version waits for an admin's review.
+  If the latest version already holds the same content, nothing is added.
+  The answer is `{"id", "version", "status", "changed", "url"}`. A missing or
+  invalid token gets a 401, and an invalid upload gets a 422, each with
+  `{"error"}`.
+
+```sh
+curl -H "Authorization: Bearer $FYDE_STORE_TOKEN" \
+  -F manifest=@manifest.json -F script=@script.lua -F icon=@logo.png \
+  https://store.example.com/api/v1/publish
+```
+
 ## Moving fyde-server's scripts here
 
 Once, before fyde-server starts reading from the store: register your admin

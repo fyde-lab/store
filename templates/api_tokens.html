@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}API tokens{% endblock %}
+{% block content %}
+<h1>API tokens</h1>
+<p class="muted">A token lets a program publish scripts as you, such as
+fyde-scripts' <code>publish</code> command. Whatever it publishes still
+waits for an admin's review. Revoke a token as soon as you no longer need it.</p>
+
+{% if let Some(created) = created %}
+<section class="created-token">
+  <h2>Token “{{ created.name }}” created</h2>
+  <p>Copy it now: it won't be shown again.</p>
+  <pre><code>{{ created.token }}</code></pre>
+  <p class="muted">Send it as <code>Authorization: Bearer {{ prefix }}…</code> to
+  <code>{{ publish_url }}</code>.</p>
+</section>
+{% endif %}
+
+{% if let Some(error) = error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="post" action="/my/tokens" class="stacked">
+  <label>Name <input name="name" maxlength="{{ max_name_len }}" placeholder="publish from my laptop" required></label>
+  <button type="submit">Create a token</button>
+</form>
+
+{% if tokens.is_empty() %}
+<p class="muted">You have no token.</p>
+{% else %}
+<table>
+  <thead><tr><th>Name</th><th>Created</th><th>Last used</th><th></th></tr></thead>
+  <tbody>
+  {% for token in tokens %}
+    <tr>
+      <td>{{ token.name }}</td>
+      <td>{{ token.created_at }}</td>
+      <td>{{ token.last_used_at }}</td>
+      <td class="actions">
+        <form method="post" action="/my/tokens/{{ token.id }}/revoke" class="inline">
+          <button type="submit" class="danger">Revoke</button>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

@@ -246,6 +246,29 @@ pub struct Upload {
     pub icon: Option<Vec<u8>>,
 }
 
+/// A script published by a program (fyde-scripts' `publish`): a new
+/// version of `actor`'s own script with the same name, or a new script.
+#[derive(Debug, Clone, PartialEq, Eq, Validate)]
+pub struct Publish {
+    pub actor: Actor,
+    #[validate(nested)]
+    pub content: ScriptContent,
+    /// An image for the script's icon. `None` keeps the previous version's.
+    pub icon: Option<Vec<u8>>,
+}
+
+/// What [`super::ScriptsService::publish`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Published {
+    pub script_id: Uuid,
+    /// The version now latest: the new one, or the unchanged latest.
+    pub version: u64,
+    pub status: ReviewStatus,
+    /// Whether a version was added. `false` when the latest version already
+    /// held this very content, whatever its status.
+    pub changed: bool,
+}
+
 /// A new version of `script_id`, pending review. Any version of it still
 /// pending is superseded.
 #[derive(Debug, Clone, PartialEq, Eq, Validate)]

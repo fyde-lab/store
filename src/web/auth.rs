@@ -5,6 +5,7 @@
 
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum_extra::extract::CookieJar;
 use axum_extra::extract::cookie::{Cookie, SameSite};
@@ -101,6 +102,53 @@ impl FromRequestParts<AppState> for Admin {
     }
 }
 
+/// The user an API token (`Authorization: Bearer <token>`) acts as, for
+/// the write API. A request without a valid token gets a 401 JSON error;
+/// the session cookie is never looked at.
+pub struct ApiUser(pub User);
+
+impl FromRequestParts<AppState> for ApiUser {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let unauthorized = || {
+            super::api::error(
+                StatusCode::UNAUTHORIZED,
+                "a valid API token is required (Authorization: Bearer <token>)",
+            )
+        };
+        let Some(token) = bearer_token(&parts.headers) else {
+            return Err(unauthorized());
+        };
+        let api_token = state
+            .api_tokens
+            .authenticate(token)
+            .await
+            .map_err(super::api::internal)?
+            .ok_or_else(unauthorized)?;
+        let user = state
+            .users
+            .fetch(api_token.user_id)
+            .await
+            .map_err(super::api::internal)?
+            .ok_or_else(unauthorized)?;
+        logging::record_user_id(user.id);
+        Ok(ApiUser(user))
+    }
+}
+
+/// The token of an `Authorization: Bearer <token>` header, whatever the
+/// scheme's case.
+fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, token) = value.split_once(' ')?;
+    let token = token.trim();
+    (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty()).then_some(token)
+}
+
 /// What the navigation bar of every page shows about the caller.
 #[derive(Debug, Default, Clone)]
 pub struct Nav {
@@ -121,5 +169,35 @@ impl Nav {
                 is_admin: user.is_admin(),
             }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::HeaderValue;
+
+    use super::*;
+
+    fn headers(authorization: &'static str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static(authorization),
+        );
+        headers
+    }
+
+    #[test]
+    fn reads_a_bearer_token_whatever_the_schemes_case() {
+        assert_eq!(bearer_token(&headers("Bearer fst_abc")), Some("fst_abc"));
+        assert_eq!(bearer_token(&headers("bearer  fst_abc ")), Some("fst_abc"));
+    }
+
+    #[test]
+    fn rejects_anything_but_a_bearer_token() {
+        assert_eq!(bearer_token(&HeaderMap::new()), None);
+        assert_eq!(bearer_token(&headers("Basic abc")), None);
+        assert_eq!(bearer_token(&headers("Bearer ")), None);
+        assert_eq!(bearer_token(&headers("fst_abc")), None);
     }
 }

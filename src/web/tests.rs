@@ -112,30 +112,26 @@ impl TestApp {
     /// Uploads `files` (name, file name, content) as a multipart form to
     /// `path`.
     pub async fn upload(&self, path: &str, files: &[(&str, &str, &[u8])], session: &str) -> Answer {
-        const BOUNDARY: &str = "fyde-store-test-boundary";
-        let mut body = Vec::new();
-        for (name, file_name, content) in files {
-            body.extend_from_slice(
-                format!(
-                    "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"; \
-                     filename=\"{file_name}\"\r\n\r\n"
-                )
-                .as_bytes(),
-            );
-            body.extend_from_slice(content);
-            body.extend_from_slice(b"\r\n");
-        }
-        body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
+        let (content_type, body) = multipart(files);
         let request = Request::post(path)
-            .header(
-                header::CONTENT_TYPE,
-                format!("multipart/form-data; boundary={BOUNDARY}"),
-            )
+            .header(header::CONTENT_TYPE, content_type)
             .header(header::ORIGIN, ORIGIN)
             .header(header::COOKIE, format!("fyde_store_session={session}"))
             .body(Body::from(body))
             .unwrap();
         self.send(request).await
+    }
+
+    /// Posts `files` to the publish API as a program would: no cookie, no
+    /// `Origin`, and `token` (if any) as a bearer token.
+    pub async fn publish(&self, files: &[(&str, &str, &[u8])], token: Option<&str>) -> Answer {
+        let (content_type, body) = multipart(files);
+        let mut request =
+            Request::post("/api/v1/publish").header(header::CONTENT_TYPE, content_type);
+        if let Some(token) = token {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        self.send(request.body(Body::from(body)).unwrap()).await
     }
 
     pub async fn user_id(&self, username: &str) -> uuid::Uuid {
@@ -145,6 +141,26 @@ impl TestApp {
             .await
             .unwrap()
     }
+}
+
+/// `files` (name, file name, content) as a multipart form: its content type
+/// and body.
+fn multipart(files: &[(&str, &str, &[u8])]) -> (String, Vec<u8>) {
+    const BOUNDARY: &str = "fyde-store-test-boundary";
+    let mut body = Vec::new();
+    for (name, file_name, content) in files {
+        body.extend_from_slice(
+            format!(
+                "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"; \
+                 filename=\"{file_name}\"\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(content);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
+    (format!("multipart/form-data; boundary={BOUNDARY}"), body)
 }
 
 fn encode(value: &str) -> String {
