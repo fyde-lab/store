@@ -147,3 +147,91 @@ async fn a_script_without_an_approved_version_is_not_found() {
         assert!(json(&answer.body)["error"].is_string());
     }
 }
+
+#[tokio::test]
+async fn every_script_carries_the_url_of_its_exact_version() {
+    let app = TestApp::new().await;
+    let admin = app.register("alice").await;
+    let id = publish(&app, &admin, &admin, "Live").await;
+
+    let listed = json(&app.get("/api/v1/scripts", None).await.body);
+    let fetched = json(&app.get(&format!("/api/v1/scripts/{id}"), None).await.body);
+
+    let url = format!("{}/api/v1/scripts/{id}/versions/1", super::tests::ORIGIN);
+    assert_eq!(listed["scripts"][0]["url"], url);
+    assert_eq!(fetched["url"], url);
+}
+
+#[tokio::test]
+async fn serves_an_approved_version_for_good_even_once_a_newer_one_is() {
+    let app = TestApp::new().await;
+    let admin = app.register("alice").await;
+    let id = publish(&app, &admin, &admin, "Live").await;
+    app.upload(
+        &format!("/scripts/{id}/versions"),
+        &[
+            (
+                "manifest",
+                "manifest.json",
+                br#"{"name": "Live"}"#.as_slice(),
+            ),
+            ("script", "script.lua", b"return 2"),
+        ],
+        &admin,
+    )
+    .await;
+    app.post(
+        &format!("/scripts/{id}/versions/2/review"),
+        &[("decision", "approve")],
+        Some(&admin),
+    )
+    .await;
+
+    let first = app
+        .get(&format!("/api/v1/scripts/{id}/versions/1"), None)
+        .await;
+    let second = app
+        .get(&format!("/api/v1/scripts/{id}/versions/2"), None)
+        .await;
+
+    assert_eq!(first.status, StatusCode::OK);
+    assert_eq!(json(&first.body)["source"], "return 1");
+    assert_eq!(json(&first.body)["version"], 1);
+    assert!(
+        first.headers["cache-control"]
+            .to_str()
+            .unwrap()
+            .contains("immutable")
+    );
+    assert_eq!(json(&second.body)["source"], "return 2");
+}
+
+#[tokio::test]
+async fn a_version_that_isnt_approved_is_not_found() {
+    let app = TestApp::new().await;
+    let admin = app.register("alice").await;
+    let id = publish(&app, &admin, &admin, "Live").await;
+    app.upload(
+        &format!("/scripts/{id}/versions"),
+        &[
+            (
+                "manifest",
+                "manifest.json",
+                br#"{"name": "Live"}"#.as_slice(),
+            ),
+            ("script", "script.lua", b"return 2"),
+        ],
+        &admin,
+    )
+    .await;
+
+    for path in [
+        format!("/api/v1/scripts/{id}/versions/2"),
+        format!("/api/v1/scripts/{id}/versions/3"),
+        format!("/api/v1/scripts/{}/versions/1", Uuid::now_v7()),
+    ] {
+        let answer = app.get(&path, None).await;
+        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{path}");
+        assert!(json(&answer.body)["error"].is_string());
+    }
+}

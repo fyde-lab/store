@@ -27,14 +27,18 @@ cargo run   # http://localhost:40060
 | `RUST_LOG` | `info` | |
 | `LOG_FORMAT` | `text` | `text` or `json`. |
 
-## The API fyde-server reads
+## The API fyde clients read
 
-Unauthenticated, approved versions only:
+fyde-sdk lists and fetches scripts here directly. Unauthenticated, approved
+versions only. Every script carries `url`, the address of that exact version.
 
 - `GET /api/v1/scripts`: every script with an approved version, at that
   version, without its source, most recently approved first.
 - `GET /api/v1/scripts/{id}`: one script at its approved version, with its
   `source`. 404 if it has none.
+- `GET /api/v1/scripts/{id}/versions/{version}`: that version with its
+  `source`, if it was approved (cached as immutable): what an installation
+  records and runs. 404 otherwise.
 - `GET /api/v1/icons/{id}`: an icon's image.
 
 ## Publishing from a program

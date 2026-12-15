@@ -2,7 +2,7 @@
 
 `fyde-store` is the script store: a Rust web service (axum + Postgres, HTML pages rendered on
 the server with askama) where users register, publish scripts and admins review them.
-`../server` (fyde-server) reads approved scripts from it. Its stack, layering and conventions
+fyde clients (`../sdk`) list and fetch approved scripts from it directly. Its stack, layering and conventions
 mirror `../server`'s: read `../server/CLAUDE.md` for anything not covered here.
 
 ## Commands
@@ -70,10 +70,12 @@ tells the pages what the viewer may do (`ScriptDetails::can_manage`,
   `admin::ScriptContent`: keep them in step. Uploads are a fyde-scripts folder's
   `manifest.json` + `script.lua` (+ icon), read by `scripts::manifest`. Deleting a user hands
   its scripts to the deleting admin.
-- **The API** (`web/api.rs`, `/api/v1/...`). Its reads are what `../server` reads:
-  unauthenticated, approved versions only (`ScriptsService::list_live`/`fetch_live`), JSON
-  shaped like `scripts.v1.Script`. Never change a field's name or meaning: deployed servers
-  parse it. Its one write, `POST /api/v1/publish` (an `ApiUser`, the upload form's multipart
+- **The API** (`web/api.rs`, `/api/v1/...`). Its reads are what `../sdk` reads:
+  unauthenticated, approved versions only (`ScriptsService::list_live`/`fetch_live`, and
+  `fetch_version` with no viewer for `/scripts/{id}/versions/{version}`, cached immutable).
+  Every script carries `url`, its exact version's address, which installations record and
+  run from: it must keep serving that version while the script exists. Never change a
+  field's name or meaning: deployed clients parse it. Its one write, `POST /api/v1/publish` (an `ApiUser`, the upload form's multipart
   fields), is `ScriptsService::publish`: a new version of the token user's own script with
   that name (or a new script), pending review, and nothing when the latest version already
   holds the same content. `../scripts`' `publish` calls it.

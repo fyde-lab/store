@@ -129,6 +129,10 @@ pub fn router(state: AppState) -> Router {
             post(api::publish).layer(DefaultBodyLimit::max(MAX_UPLOAD_SIZE)),
         )
         .route("/api/v1/scripts/{id}", get(api::fetch))
+        .route(
+            "/api/v1/scripts/{id}/versions/{version}",
+            get(api::fetch_version),
+        )
         .route("/api/v1/icons/{id}", get(scripts::icon))
         .route("/admin/users", get(admin_users::list))
         .route("/admin/users/{id}/role", post(admin_users::set_role))
