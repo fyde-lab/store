@@ -18,6 +18,8 @@ pub use models::{
 pub(crate) use models::{FakeContent, FakeScript, FakeScriptVersion};
 pub use service::DefaultScriptsService;
 pub use storage_postgres::PostgresScriptsStorage;
+/// The [`LiveScript`] an approved [`ScriptVersion`] serves as.
+pub use storage_postgres::live as storage_live;
 
 use async_trait::async_trait;
 #[cfg(test)]

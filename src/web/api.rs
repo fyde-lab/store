@@ -1,7 +1,7 @@
-//! The JSON API. Its reads are what fyde-server reads scripts from:
-//! unauthenticated, they only ever show approved versions, which the public
-//! pages show too, in shapes mirroring `scripts.v1.Script` /
-//! `ScriptMetadata`, so the server only translates field by field. Its one
+//! The JSON API. Its reads are what fyde clients (fyde-sdk) read scripts
+//! from: unauthenticated, they only ever show approved versions, which the
+//! public pages show too. Each script carries `url`, where that exact version
+//! stays served ([`fetch_version`]), which installations record. Its one
 //! write, [`publish`], is what fyde-scripts' `publish` calls, with an API
 //! token ([`super::auth::ApiUser`]).
 
@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use axum::Json;
 use axum::extract::{Multipart, Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use uuid::Uuid;
@@ -18,7 +18,7 @@ use super::AppState;
 use super::auth::ApiUser;
 use super::scripts::read_upload;
 use crate::domains::scripts::{
-    Actor, LiveScript, Publish, ScriptParameter, ScriptsError, manifest,
+    Actor, LiveScript, Publish, ScriptParameter, ScriptsError, manifest, storage_live,
 };
 use crate::tools::time::to_unix_secs;
 
@@ -38,15 +38,19 @@ pub struct ApiScript {
     pub parameters: BTreeMap<String, ScriptParameter>,
     pub icon_id: Option<Uuid>,
     pub uses_browser: bool,
+    /// Where this exact version is served, with its source, for as long as
+    /// the script exists ([`fetch_version`]).
+    pub url: String,
     /// The Lua source: only when fetching one script.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
 }
 
 impl ApiScript {
-    fn of(live: LiveScript, with_source: bool) -> Self {
+    fn of(live: LiveScript, with_source: bool, public_origin: &str) -> Self {
         let content = live.content;
         Self {
+            url: version_url(public_origin, live.script_id, live.version),
             id: live.script_id,
             name: content.name,
             version: live.version,
@@ -61,6 +65,11 @@ impl ApiScript {
             source: with_source.then_some(content.source),
         }
     }
+}
+
+/// Where `script_id`'s `version` is served by [`fetch_version`].
+pub fn version_url(public_origin: &str, script_id: Uuid, version: u64) -> String {
+    format!("{public_origin}/api/v1/scripts/{script_id}/versions/{version}")
 }
 
 #[derive(Debug, Serialize)]
@@ -96,7 +105,7 @@ pub async fn list(State(state): State<AppState>) -> Response {
         Ok(scripts) => Json(ScriptsList {
             scripts: scripts
                 .into_iter()
-                .map(|live| ApiScript::of(live, false))
+                .map(|live| ApiScript::of(live, false, &state.config.public_origin))
                 .collect(),
         })
         .into_response(),
@@ -107,8 +116,40 @@ pub async fn list(State(state): State<AppState>) -> Response {
 /// One script at its approved version, with its source. 404 if it has none.
 pub async fn fetch(State(state): State<AppState>, Path(script_id): Path<Uuid>) -> Response {
     match state.scripts.fetch_live(script_id).await {
-        Ok(Some(live)) => Json(ApiScript::of(live, true)).into_response(),
+        Ok(Some(live)) => {
+            Json(ApiScript::of(live, true, &state.config.public_origin)).into_response()
+        }
         Ok(None) => error(StatusCode::NOT_FOUND, "no approved script with this id"),
+        Err(err) => internal(err),
+    }
+}
+
+/// One approved version of a script, with its source: what a fyde
+/// installation records ([`ApiScript::url`]) and runs. An approved version
+/// never changes, so it's cached as immutable. 404 for a version that isn't
+/// approved (pending, rejected, superseded) or doesn't exist.
+pub async fn fetch_version(
+    State(state): State<AppState>,
+    Path((script_id, version)): Path<(Uuid, u64)>,
+) -> Response {
+    match state.scripts.fetch_version(None, script_id, version).await {
+        Ok(details) => {
+            let mut response = Json(ApiScript::of(
+                storage_live(details.version),
+                true,
+                &state.config.public_origin,
+            ))
+            .into_response();
+            response.headers_mut().insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=31536000, immutable"),
+            );
+            response
+        }
+        Err(ScriptsError::NotFound) => error(
+            StatusCode::NOT_FOUND,
+            "no approved version with this number",
+        ),
         Err(err) => internal(err),
     }
 }
